@@ -14,6 +14,7 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("RX Toolbox")]
 [assembly: AssemblyVersion(RxToolbox.AppVersion.Number)]
 [assembly: AssemblyFileVersion(RxToolbox.AppVersion.Number)]
+[assembly: AssemblyInformationalVersion(RxToolbox.AppVersion.Display)]
 [assembly: AssemblyCopyright("Copyright © 2026 yushy")]
 [assembly: AssemblyMetadata("License","GPL-3.0-only")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8",FrameworkDisplayName=".NET Framework 4.8")]
@@ -63,6 +64,7 @@ namespace RxToolbox {
   public string TimerServer="";
   public bool ExperimentalFullscreen=false;public int FullscreenConsentVersion=0;
   public bool TimerVisible=false, CrosshairVisible=false, CloseToTray=true, AutoCheck=false;
+  public bool RestartReminderEnabled=true;
   public int TimerX=32, TimerY=80, OffsetSeconds=0, CrosshairX=0, CrosshairY=0;
   public float CrosshairScale=2;
   public int CrosshairDisplayVersion=1;

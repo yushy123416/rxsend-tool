@@ -9,6 +9,9 @@ foreach($repoName in @($Repository,$GiteeRepository)){
     if($repoName -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'){throw 'Expected owner/repo'}
 }
 $exe=Join-Path $PSScriptRoot 'dist\RXSendTool.exe'
+if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -match 'pre$'){
+    throw 'Prerelease builds cannot be published through the stable update manifest'
+}
 $version=[Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3)
 $updates=Join-Path $PSScriptRoot 'updates'
 $preparedExe=Join-Path $updates "v$version\RXSendTool.exe"

@@ -8,43 +8,151 @@ using System.Windows.Forms;
 namespace RxToolbox {
  internal sealed class MainWindow : Form {
   readonly List<IToolModule> modules=new List<IToolModule>();readonly List<FlatButton> nav=new List<FlatButton>();
-  readonly Panel host=new BufferedPanel();readonly Label status;readonly NotifyIcon tray;readonly Timer clock=new Timer();readonly Timer transition=new Timer{Interval=15};Control entering;int animationStep;ToolContext context;bool exit,resourcesDisposed;DateTime nextPoll=DateTime.MinValue;
+  const int TransitionDuration=140;
+  readonly Panel host=new BufferedPanel();readonly Label status;readonly NotifyIcon tray;readonly Timer clock=new Timer();readonly Timer transition=new Timer{Interval=15};
+  readonly Stopwatch transitionTime=new Stopwatch();int activeModule=-1,slideOffset;ToolContext context;bool exit,resourcesDisposed;DateTime nextPoll=DateTime.MinValue;
   readonly ToastNotification toast=new ToastNotification();
-  readonly UpdateBadge updateBadge=new UpdateBadge{Bounds=new Rectangle(90,78,96,28),Visible=false};
+  readonly RestartReminder restartReminder;
+  readonly List<string> pendingRestartServers=new List<string>();
+  RestartReminderDialog restartDialog;
+  bool restartDialogQueued;
+  readonly UpdateBadge updateBadge=new UpdateBadge{Bounds=new Rectangle(110,78,86,28),Visible=false};
   internal float UiScale=1;internal bool AutomaticUpdatesEnabled=true,AutomaticTemplateUpdatesEnabled=true,AutomaticServerQueriesEnabled=true;
   public MainWindow() {
    SuspendLayout();
    Text="RXSend Tool";ClientSize=new Size(1200,820);MinimumSize=new Size(1036,739);StartPosition=FormStartPosition.CenterScreen;BackColor=Ui.Bg;ForeColor=Ui.Text;Font=Ui.Body;AutoScaleMode=AutoScaleMode.None;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)??SystemIcons.Application;DoubleBuffered=true;
    var side=new Panel{BackColor=Ui.Side,Dock=DockStyle.Left,Size=new Size(208,820)};Controls.Add(side);
    Ui.Label(side,"RXSend Tool",26,36,170,36,Ui.Heading);
-   Ui.Label(side,"v"+Updates.Current.ToString(3),26,80,62,24,Ui.Small,Ui.Muted);
+   Ui.Label(side,"v"+AppVersion.Display,26,80,84,24,Ui.Small,Ui.Muted);
    side.Controls.Add(updateBadge);updateBadge.Click+=async delegate{foreach(var module in modules){var settings=module as SettingsModule;if(settings!=null)await settings.ShowUpdateAnnouncement();}};
    host.Location=new Point(236,24);host.Size=new Size(936,746);host.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;Controls.Add(host);
    status=Ui.Label(this,"",236,786,936,24,Ui.Small,Ui.Muted);status.Anchor=AnchorStyles.Left|AnchorStyles.Bottom|AnchorStyles.Right;
    Controls.Add(toast);toast.BringToFront();host.SizeChanged+=delegate{toast.Position(host.Bounds,UiScale);};host.LocationChanged+=delegate{toast.Position(host.Bounds,UiScale);};
    context=new ToolContext{Settings=Settings.Load(),Window=this};context.Rounds=new RoundService(context.Settings);context.AutoJoin=new AutoJoinService();context.Crosshair=new CrosshairOverlay();context.Timer=new TimerOverlay(context.Settings,context.Rounds);context.Timer.Moved+=context.Save;context.Timer.SelectionChanged+=context.Save;context.Timer.ConfigureRequested+=EditTimer;context.Fullscreen=new FullscreenOverlay(context);
+   restartReminder=new RestartReminder(context.Rounds.Servers);
    modules.Add(new RoundsModule(context));modules.Add(new ServerDetailsModule(context));modules.Add(new CrosshairModule(context));modules.Add(new AutoJoinModule(context));modules.Add(new NvidiaFiltersModule(context));modules.Add(new BroadcastModule(context));modules.Add(new SettingsModule(context));
    string[] glyphs={"\uE916","\uE946","\uE81D","\uE768","\uE790","\uE789","\uE713"};
-   for(int i=0;i<modules.Count;i++){int index=i;bool bottom=i==modules.Count-1;var b=Ui.Button(side,modules[i].Title,12,bottom?760:188+i*52,184,()=>SelectModule(index));b.Height=44;b.Navigation=true;b.Glyph=glyphs[i];b.BackColor=Ui.Side;if(bottom)b.Anchor=AnchorStyles.Left|AnchorStyles.Bottom;nav.Add(b);modules[i].View.Dock=DockStyle.Fill;modules[i].View.Visible=false;host.Controls.Add(modules[i].View);}
+   for(int i=0;i<modules.Count;i++){int index=i;bool bottom=i==modules.Count-1;var b=Ui.Button(side,modules[i].Title,12,bottom?760:188+i*52,184,()=>SelectModule(index));b.Height=44;b.Navigation=true;b.Glyph=glyphs[i];b.BackColor=Ui.Side;if(bottom)b.Anchor=AnchorStyles.Left|AnchorStyles.Bottom;nav.Add(b);modules[i].View.Bounds=host.ClientRectangle;modules[i].View.Visible=false;host.Controls.Add(modules[i].View);}
    SelectModule(0);
+   transition.Tick+=Animate;
    var menu=new ContextMenuStrip();menu.Items.Add("打开工具箱",null,delegate{Restore();});menu.Items.Add("显示 / 隐藏准星",null,delegate{ToggleCrosshair();});menu.Items.Add("显示 / 隐藏计时",null,delegate{ToggleTimer();});menu.Items.Add("取消自动进服",null,delegate{context.AutoJoin.Stop();});menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出",null,delegate{exit=true;Close();});
    tray=new NotifyIcon{Text="RXSend Tool",Icon=Icon,Visible=true,ContextMenuStrip=menu};tray.DoubleClick+=delegate{Restore();};context.AutoJoin.Changed+=delegate{if(!context.AutoJoin.Running&&!string.IsNullOrEmpty(context.AutoJoin.Status)&&!context.AutoJoin.Status.StartsWith("已取消")){tray.ShowBalloonTip(4000,"自动进服",context.AutoJoin.Status,ToolTipIcon.Info);}foreach(var module in modules)if(module is AutoJoinModule)module.Tick();};
    clock.Interval=1000;clock.Tick+=delegate{Tick();};clock.Start();
+   Activated+=delegate{QueueRestartDialog();};
    Shown+=delegate{int dark=0;try{Native.DwmSetWindowAttribute(Handle,20,ref dark,4);}catch{}bool a=Native.RegisterHotKey(Handle,1,0x4003,(uint)Keys.F8),b=Native.RegisterHotKey(Handle,2,0x4003,(uint)Keys.F9);if(!a||!b)SetStatus("部分快捷键被其他程序占用，请使用托盘菜单");context.UpdateCrosshair();context.Timer.Update(context.Rounds.TimerSelected,context.Rounds.Error);if(context.Settings.TimerVisible&&!context.Fullscreen.Covering)context.Timer.Show();Tick();if(AutomaticUpdatesEnabled)foreach(var module in modules){var settings=module as SettingsModule;if(settings!=null)settings.StartAutoUpdate();}};
    Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;ResizeEnd+=delegate{host.Invalidate(true);};
-   ResumeLayout(false); using(var dpi=CreateGraphics()) { UiScale=dpi.DpiX/96f; if(UiScale!=1) Scale(new SizeF(UiScale,UiScale)); } ScaleColumns(this,UiScale);foreach(var module in modules)if(!(module is BroadcastModule))FitPage(module.View);
+   ResumeLayout(false); using(var dpi=CreateGraphics()) { UiScale=dpi.DpiX/96f; if(UiScale!=1) Scale(new SizeF(UiScale,UiScale)); } ScalePageControls(this,UiScale);foreach(var module in modules)if(!(module is BroadcastModule))FitPage(module.View);
+   modules[activeModule].View.Bounds=host.ClientRectangle;
+   host.SizeChanged+=delegate{modules[activeModule].View.Size=host.ClientSize;};
    var work=Screen.FromControl(this).WorkingArea;MinimumSize=new Size(Math.Min(MinimumSize.Width,work.Width),Math.Min(MinimumSize.Height,work.Height));Size=new Size(Math.Min(Width,work.Width),Math.Min(Height,work.Height));
    FormClosing+=delegate(object sender,FormClosingEventArgs e){if(!exit&&e.CloseReason==CloseReason.UserClosing&&context.Settings.CloseToTray){e.Cancel=true;Hide();}else{exit=true;context.Save();}};
   }
-  void FitPage(Control page){var viewport=page as ScrollViewport;if(viewport!=null)page=viewport.Content;var sizes=new Dictionary<Control,Rectangle>();Action<Control> collect=null;collect=c=>{foreach(Control child in c.Controls){sizes[child]=child.Bounds;collect(child);}};collect(page);Action fit=delegate{page.SuspendLayout();try{float ratio=Math.Min(1,page.ClientSize.Width/(936f*UiScale));foreach(var pair in sizes){if(pair.Key.IsDisposed)continue;var r=pair.Value;pair.Key.Bounds=new Rectangle((int)(r.X*ratio),r.Y,Math.Max(1,(int)(r.Width*ratio)),r.Height);}}finally{page.ResumeLayout(true);page.Invalidate(true);}};page.SizeChanged+=delegate{fit();};fit();}
-  static void ScaleColumns(Control c,float factor){var list=c as ListView;if(list!=null){foreach(ColumnHeader h in list.Columns)h.Width=(int)(h.Width*factor);if(list.SmallImageList!=null)list.SmallImageList.ImageSize=new Size(1,Math.Max(16,(int)(36*factor)));}var page=c as Panel;if(page!=null&&page.AutoScroll)page.AutoScrollMinSize=new Size(0,(int)(710*factor));foreach(Control child in c.Controls)ScaleColumns(child,factor);}
+  void FitPage(Control page){
+   var viewport=page as ScrollViewport;
+   if(viewport!=null)page=viewport.Content;
+   var sizes=new Dictionary<Control,Rectangle>();
+   Action<Control> collect=null;
+   collect=parent=>{
+    foreach(Control child in parent.Controls){
+     sizes[child]=child.Bounds;
+     if(!(child is ServerListFrame)&&!(child is TableLayoutPanel))collect(child);
+    }
+   };
+   collect(page);
+   Action fit=delegate{
+    page.SuspendLayout();
+    try{
+     float ratio=Math.Min(1,page.ClientSize.Width/(936f*UiScale));
+     foreach(var pair in sizes){
+      var control=pair.Key;
+      if(control.IsDisposed)continue;
+      var original=pair.Value;
+      control.SetBounds((int)(original.X*ratio),control.Top,Math.Max(1,(int)(original.Width*ratio)),control.Height,BoundsSpecified.X|BoundsSpecified.Width);
+     }
+    }finally{page.ResumeLayout(true);page.Invalidate(true);}
+   };
+   page.SizeChanged+=delegate{fit();};fit();
+  }
+  static void ScalePageControls(Control c,float factor){var list=c as ListView;if(list!=null&&list.SmallImageList!=null)list.SmallImageList.ImageSize=new Size(1,Math.Max(16,(int)(36*factor)));var page=c as Panel;if(page!=null&&page.AutoScroll)page.AutoScrollMinSize=new Size(0,(int)(710*factor));foreach(Control child in c.Controls)ScalePageControls(child,factor);}
   void DisplayChanged(object s,EventArgs e){if(IsHandleCreated&&!IsDisposed)BeginInvoke((Action)delegate{context.UpdateCrosshair();});}
   public void SetStatus(string s){status.Text=Privacy.Redact(s);}
   internal void ShowToast(string message,Color color){toast.ShowMessage(message,color,host.Bounds,UiScale);}
   internal void SetUpdateAvailable(bool available){updateBadge.Visible=available;}
-  void SelectModule(int i){if(entering==modules[i].View)return;status.Text="";host.SuspendLayout();try{for(int k=0;k<modules.Count;k++){if(k!=i)modules[k].View.Hide();nav[k].Selected=k==i;nav[k].Invalidate();}modules[i].View.BringToFront();modules[i].View.Show();}finally{host.ResumeLayout(true);}entering=modules[i].View;animationStep=0;transition.Stop();transition.Tick-=Animate;transition.Tick+=Animate;entering.Dock=DockStyle.None;entering.Bounds=new Rectangle(18,0,host.Width,host.Height);transition.Start();modules[i].Tick();host.Refresh();modules[i].View.Refresh();}
-  void Animate(object sender,EventArgs e){animationStep++;entering.Left=(int)(18*Math.Pow(1-Math.Min(1,animationStep/10f),3));if(animationStep>=10){transition.Stop();entering.Dock=DockStyle.Fill;}}
-  void Tick(){context.AutoJoin.Tick();foreach(var m in modules)m.Tick();if(context.Settings.TimerVisible)context.Timer.Update(context.Rounds.TimerSelected,context.Rounds.Error);context.Fullscreen.Tick();if(DateTime.UtcNow>=nextPoll){nextPoll=DateTime.UtcNow.AddSeconds(Visible||context.Settings.TimerVisible?10:30);context.Rounds.Refresh(false);}}
+  void SelectModule(int index){
+   if(index==activeModule)return;
+   transition.Stop();
+   var page=modules[index].View;
+   slideOffset=Visible?(int)Math.Round(12*UiScale)*Math.Sign(index-activeModule):0;
+   status.Text="";
+   host.SuspendLayout();
+   try{
+    if(activeModule>=0){
+     modules[activeModule].View.Hide();
+     nav[activeModule].Selected=false;
+     nav[activeModule].Invalidate();
+    }
+    activeModule=index;
+    nav[index].Selected=true;
+    nav[index].Invalidate();
+    page.Bounds=new Rectangle(0,slideOffset,host.ClientSize.Width,host.ClientSize.Height);
+    page.Show();
+   }finally{host.ResumeLayout(true);}
+   modules[index].Tick();
+   if(slideOffset!=0){transitionTime.Restart();transition.Start();}
+  }
+  void Animate(object sender,EventArgs e){
+   double remaining=Math.Max(0,1-transitionTime.Elapsed.TotalMilliseconds/TransitionDuration);
+   int offset=(int)Math.Round(slideOffset*remaining*remaining);
+   modules[activeModule].View.Top=offset;
+   if(offset==0)transition.Stop();
+  }
+  void Tick(){
+   context.AutoJoin.Tick();
+   foreach(var module in modules)module.Tick();
+   if(context.Settings.TimerVisible)context.Timer.Update(context.Rounds.TimerSelected,context.Rounds.Error);
+   context.Fullscreen.Tick();
+   CheckRestartReminders();
+   var now=DateTime.UtcNow;
+   if(now<nextPoll)return;
+   nextPoll=now.AddSeconds(Visible||context.Settings.TimerVisible?10:30);
+   context.Rounds.Refresh(false);
+  }
+  void CheckRestartReminders(){
+   var due=context.Rounds.Servers
+    .Where(server=>restartReminder.ShouldNotify(server,context.Settings.RestartReminderEnabled))
+    .Select(server=>server.ShortName).ToArray();
+   if(due.Length>0){
+    tray.BalloonTipTitle="服务器重启提醒";
+    tray.BalloonTipText="即将重启，请准备进服 · "+string.Join("、",due);
+    tray.BalloonTipIcon=ToolTipIcon.Info;
+    tray.ShowBalloonTip(10000);
+    if(restartDialog!=null)restartDialog.AddServers(due);
+    else pendingRestartServers.AddRange(due.Where(name=>!pendingRestartServers.Contains(name)).Distinct(StringComparer.Ordinal));
+   }
+   QueueRestartDialog();
+  }
+  bool CanShowRestartDialog(){
+   return !exit&&!resourcesDisposed&&context.Settings.RestartReminderEnabled&&IsHandleCreated&&Visible&&WindowState!=FormWindowState.Minimized&&ActiveForm==this;
+  }
+  void QueueRestartDialog(){
+   if(!context.Settings.RestartReminderEnabled)pendingRestartServers.Clear();
+   if(restartDialogQueued||restartDialog!=null||pendingRestartServers.Count==0||!CanShowRestartDialog())return;
+   restartDialogQueued=true;
+   BeginInvoke((Action)ShowRestartDialog);
+  }
+  void ShowRestartDialog(){
+   restartDialogQueued=false;
+   if(CanShowRestartDialog())PresentPendingRestartDialog();
+  }
+  void PresentPendingRestartDialog(){
+   if(restartDialog!=null||pendingRestartServers.Count==0)return;
+   using(var dialog=new RestartReminderDialog(pendingRestartServers,SteamConnect.OpenGame)){
+    pendingRestartServers.Clear();
+    restartDialog=dialog;
+    try{dialog.ShowAbove(this);}
+    finally{restartDialog=null;}
+   }
+  }
   public void ToggleCrosshair(){context.Settings.CrosshairVisible=!context.Settings.CrosshairVisible;context.UpdateCrosshair();context.Save();foreach(var m in modules)m.Tick();}
   public void ToggleTimer(){context.Settings.TimerVisible=!context.Settings.TimerVisible;context.Timer.Update(context.Rounds.TimerSelected,context.Rounds.Error);if(context.Settings.TimerVisible&&!context.Fullscreen.Covering)context.Timer.Show();else context.Timer.Hide();context.Save();foreach(var m in modules)m.Tick();}
   public void Restore(){Show();WindowState=FormWindowState.Normal;Activate();}
@@ -63,13 +171,13 @@ namespace RxToolbox {
  internal abstract class ToolModule : IToolModule {
   protected readonly ToolContext C;protected readonly Panel Page=new BufferedPanel{BackColor=Ui.Bg,AutoScroll=false};
   public abstract string Title{get;}public abstract string Symbol{get;}readonly ScrollViewport viewport;public Control View{get{return viewport;}}
-  protected ToolModule(ToolContext c){C=c;viewport=new ScrollViewport(Page);}
+  protected ToolModule(ToolContext c,bool showScrollbar=true){C=c;viewport=new ScrollViewport(Page,showScrollbar);}
   protected void Header(string title,string subtitle){Ui.Label(Page,title,0,12,700,58,Ui.Title);}
   public virtual void Tick(){}public virtual void Dispose(){viewport.Dispose();}
  }
  internal sealed class RoundsModule : ToolModule {
   public override string Title{get{return "回合计时";}}public override string Symbol{get{return "◷";}}
-  readonly ListView list;readonly ImageList rowHeight;readonly Label time,name,phase,rounds,details,syncStatus;readonly FlatButton overlay,refresh;
+  readonly ServerListView list;readonly ImageList rowHeight;readonly Label time,name,phase,rounds,details,syncStatus;readonly FlatButton overlay,refresh;
   public RoundsModule(ToolContext c):base(c){
    Header("回合计时","服务器状态，一眼掌握。");
    var card=new CardPanel{Location=new Point(0,124),Size=new Size(936,160)};Page.Controls.Add(card);
@@ -86,7 +194,6 @@ namespace RxToolbox {
    list=new ServerListView{Location=new Point(1,5),Size=new Size(934,254),View=System.Windows.Forms.View.Details,FullRowSelect=true,HideSelection=false,MultiSelect=false,BorderStyle=BorderStyle.None,BackColor=Ui.Card,ForeColor=Ui.Text,Font=Ui.Body,HeaderStyle=ColumnHeaderStyle.Nonclickable,OwnerDraw=true,AccessibleName="服务器状态列表"};
    rowHeight=new ImageList{ImageSize=new Size(1,36),ColorDepth=ColorDepth.Depth32Bit};list.SmallImageList=rowHeight;
    list.Columns.Add("服务器",168);list.Columns.Add("阶段",126);list.Columns.Add("剩余回合",98);list.Columns.Add("倒计时",104);list.Columns.Add("人数",88);list.Columns.Add("延迟",96);list.Columns.Add("地图",230);
-   list.SizeChanged+=delegate{int[] weights={168,126,98,104,88,96,230};int available=Math.Max(100,list.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-4);for(int col=0;col<weights.Length;col++)list.Columns[col].Width=available*weights[col]/910;};
    list.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e){using(var b=new SolidBrush(Ui.Card))e.Graphics.FillRectangle(b,e.Bounds);TextRenderer.DrawText(e.Graphics,e.Header.Text,Ui.Small,new Rectangle(e.Bounds.X+14,e.Bounds.Y,e.Bounds.Width-18,e.Bounds.Height),Ui.Muted,TextFormatFlags.VerticalCenter|Ui.PaintFlags);using(var pen=new Pen(Ui.Border))e.Graphics.DrawLine(pen,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);};
    list.DrawItem+=delegate(object sender,DrawListViewItemEventArgs e){};
    list.DrawSubItem+=delegate(object sender,DrawListViewSubItemEventArgs e){
@@ -96,10 +203,16 @@ namespace RxToolbox {
     Color color=e.ColumnIndex==3?Ui.Accent:e.ColumnIndex==1?Ui.PhaseColor(e.SubItem.Text):Ui.Text;
     TextRenderer.DrawText(e.Graphics,e.SubItem.Text,Ui.Body,new Rectangle(bounds.X+14,bounds.Y,bounds.Width-20,bounds.Height),color,TextFormatFlags.VerticalCenter|Ui.PaintFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    };
-   list.SelectedIndexChanged+=delegate{if(list.SelectedItems.Count>0){C.Settings.SelectedServer=(string)list.SelectedItems[0].Tag;C.Save();Tick();}};table.Controls.Add(list);
+   list.SelectedIndexChanged+=delegate{
+    if(list.SelectedItems.Count==0)return;
+    string key=(string)list.SelectedItems[0].Tag;
+    if(key==C.Settings.SelectedServer)return;
+    C.Settings.SelectedServer=key;C.Save();Tick();
+   };
+   table.Controls.Add(new ServerListFrame(list));
    C.Rounds.Changed+=Changed;Changed();
   }
-  void Changed(){if(Page.IsDisposed)return;while(list.Items.Count<C.Rounds.Servers.Count){var s=C.Rounds.Servers[list.Items.Count];var item=new ListViewItem(new[]{s.ShortName,"—","—","--:--","—","—","—"}){Tag=s.Key};list.Items.Add(item);if(s.Key==C.Settings.SelectedServer)item.Selected=true;}Tick();}
+  void Changed(){if(Page.IsDisposed)return;while(list.Items.Count<C.Rounds.Servers.Count){var s=C.Rounds.Servers[list.Items.Count];var item=new ListViewItem(new[]{s.ShortName,"等待同步","—","--:--","—","—","—"}){Tag=s.Key};list.Items.Add(item);if(s.Key==C.Settings.SelectedServer)item.Selected=true;}Tick();}
   public override void Tick(){
    if(!Page.Visible)return;
    overlay.Text=C.Settings.TimerVisible?"关闭悬浮计时":"开启悬浮计时";refresh.Enabled=!C.Rounds.Busy;

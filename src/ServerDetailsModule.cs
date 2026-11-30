@@ -8,7 +8,7 @@ namespace RxToolbox {
  internal sealed class ServerDetailsModule : ToolModule {
   public override string Title{get{return "服务器信息";}}public override string Symbol{get{return "ⓘ";}}
   readonly ServerDetailsService service=new ServerDetailsService();readonly SelectField servers;
-  readonly Label name,counts,map,latency,playerState,game,phase,bots;readonly ListView players;readonly ImageList rowHeight;
+  readonly Label name,counts,map,latency,playerState,game,phase,bots;readonly ServerListView players;readonly ImageList rowHeight;
   readonly List<string> keys=new List<string>();A2sPlayer[] rendered;bool filling;string shownError;
   public ServerDetailsModule(ToolContext context):base(context){
    Header("服务器信息","");
@@ -23,8 +23,7 @@ namespace RxToolbox {
    var table=new CardPanel{Location=new Point(0,446),Size=new Size(936,274)};Page.Controls.Add(table);
    players=new ServerListView{Location=new Point(1,5),Size=new Size(934,264),View=System.Windows.Forms.View.Details,FullRowSelect=true,HideSelection=false,MultiSelect=false,BorderStyle=BorderStyle.None,BackColor=Ui.Card,ForeColor=Ui.Text,Font=Ui.Body,HeaderStyle=ColumnHeaderStyle.Nonclickable,OwnerDraw=true,AccessibleName="服务器玩家，按本次在线时长降序排列"};
    rowHeight=new ImageList{ImageSize=new Size(1,36),ColorDepth=ColorDepth.Depth32Bit};players.SmallImageList=rowHeight;
-   players.Columns.Add("序号",80);players.Columns.Add("玩家",592);players.Columns.Add("本次在线时长 ↓",250);table.Controls.Add(players);
-   players.SizeChanged+=delegate{FitColumns();};
+   players.Columns.Add("序号",80);players.Columns.Add("玩家",592);players.Columns.Add("本次在线时长 ↓",250);table.Controls.Add(new ServerListFrame(players));
    players.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e){using(var b=new SolidBrush(Ui.Card))e.Graphics.FillRectangle(b,e.Bounds);TextRenderer.DrawText(e.Graphics,e.Header.Text,Ui.Small,new Rectangle(e.Bounds.X+14,e.Bounds.Y,e.Bounds.Width-20,e.Bounds.Height),Ui.Muted,TextFormatFlags.VerticalCenter|Ui.PaintFlags);using(var pen=new Pen(Ui.Border))e.Graphics.DrawLine(pen,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);};
    players.DrawItem+=delegate{};
    players.DrawSubItem+=delegate(object sender,DrawListViewSubItemEventArgs e){using(var b=new SolidBrush(e.Item.Selected?Ui.Selection:Ui.Card))e.Graphics.FillRectangle(b,e.Bounds);TextRenderer.DrawText(e.Graphics,e.SubItem.Text,Ui.Body,new Rectangle(e.Bounds.X+14,e.Bounds.Y,e.Bounds.Width-20,e.Bounds.Height),e.ColumnIndex==2?Ui.Accent:Ui.Text,Ui.PaintFlags|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);};
@@ -33,7 +32,6 @@ namespace RxToolbox {
   }
   static Label InfoValue(Control card,string title,int x,int y){Ui.Label(card,title+"：",x,y,100,26,Ui.Body,Ui.Muted);var value=Ui.Label(card,"—",x+104,y,324,26,Ui.Body,Ui.Text);value.UseMnemonic=false;return value;}
   static void Value(Label label,string text){label.Text=string.IsNullOrEmpty(text)?"—":Privacy.Redact(text);label.ForeColor=Ui.Accent;}
-  void FitColumns(){int available=Math.Max(3,players.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-4);int first=available*80/922,second=available*592/922;int[] widths={first,second,available-first-second};for(int i=0;i<widths.Length;i++)if(players.Columns[i].Width!=widths[i])players.Columns[i].Width=widths[i];}
   void UpdateServers(){
    if(Page.IsDisposed)return;filling=true;try{foreach(var server in C.Rounds.Servers)if(!keys.Contains(server.Key)){keys.Add(server.Key);servers.Items.Add(server);}}finally{filling=false;}
    if(servers.SelectedIndex<0&&keys.Count>0){int selected=keys.IndexOf(C.Settings.SelectedServer);servers.SelectedIndex=selected<0?0:selected;}
@@ -42,7 +40,7 @@ namespace RxToolbox {
   public override void Tick(){if(!Page.Visible||Page.FindForm()!=C.Window||!C.Window.Visible)return;Render();if(C.Window.AutomaticServerQueriesEnabled)Poll();}
   async void Poll(){try{await service.PollAsync();}catch(Exception ex){if(!Page.IsDisposed){C.Window.SetStatus("查询失败，稍后自动重试。");Log.Write(ex);}}}
   void Render(){
-   if(Page.IsDisposed)return;FitColumns();var selected=service.Selected;var snapshot=service.Snapshot;var info=snapshot==null?null:snapshot.Info;
+   if(Page.IsDisposed)return;var selected=service.Selected;var snapshot=service.Snapshot;var info=snapshot==null?null:snapshot.Info;
    name.Text=info==null?selected==null?"选择服务器后查询":selected.ShortName:Privacy.Redact(info.Name);
    Value(game,info==null?null:info.Game);Value(map,info==null?null:info.Map);Value(bots,info==null?null:info.Bots.ToString());
    Value(counts,info==null?null:info.Players+" / "+info.MaxPlayers);Value(latency,info==null?null:info.Latency+" ms");

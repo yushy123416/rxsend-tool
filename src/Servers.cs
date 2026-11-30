@@ -24,7 +24,7 @@ namespace RxToolbox {
  }
  public sealed class ServerEntry {
   public string Host,Name; public int Port; public RoundSnapshot Round; public A2sInfo Info; public DateTime InfoAt;
-  public string InfoError="尚未查询";
+  public string InfoError;
   public string Key {get {return Privacy.ServerKey(Host,Port);} }
   public string ShortName { get { var n=string.IsNullOrWhiteSpace(Name)?"未命名服务器":Privacy.Redact(Name); int bar=n.IndexOf('|'); if(bar>=0)n=n.Substring(0,bar); return n.Replace("[CN]Neo RXBreach ",""); } }
   public override string ToString() { return ShortName; }

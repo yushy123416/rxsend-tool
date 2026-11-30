@@ -28,6 +28,8 @@ call "$vcvars" >nul
 cd /d "$out"
 cl /nologo /O2 /MT "$PSScriptRoot\tests\FullscreenTexture.cpp" /link /OUT:FullscreenTexture.exe user32.lib d3d9.lib
 if errorlevel 1 exit /b 1
+cl /nologo /O2 /MT "$PSScriptRoot\tests\FullscreenTarget.cpp" /link /OUT:FullscreenTarget.exe
+if errorlevel 1 exit /b 1
 FullscreenTexture.exe
 "@
  $testBatch | Set-Content (Join-Path $out 'test.cmd') -Encoding Default

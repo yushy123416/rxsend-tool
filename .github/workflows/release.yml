@@ -16,6 +16,14 @@ jobs:
           $version=[Reflection.AssemblyName]::GetAssemblyName((Resolve-Path './dist/RXSendTool.exe')).Version.ToString(3)
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag and executable version differ' }
           ./publish-manifest.ps1 -Repository $env:GITHUB_REPOSITORY -UsePrepared
+          $announcement="./updates/v$version/UPDATE-ANNOUNCEMENT.md"
+          if (Test-Path -LiteralPath $announcement) {
+            $reviewed=(Get-Content -LiteralPath $announcement -Raw -Encoding UTF8).Trim()
+            $manifest=Get-Content -LiteralPath ./dist/update.json -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (($manifest.notes.Trim() -replace "\r\n", "`n") -cne ($reviewed -replace "\r\n", "`n")) {
+              throw 'Prepared update announcement differs from the reviewed text'
+            }
+          }
           ./tests/UpdateSmoke.ps1
           ./tests/UpdateUi.ps1
           ./release-notes.ps1 -Repository $env:GITHUB_REPOSITORY -Version $version
@@ -26,9 +34,11 @@ jobs:
         run: |
           $version=$env:GITHUB_REF_NAME.TrimStart('v')
           $zip=Get-Item "./dist/RxToolbox-$version-Windows.zip"
+          $notesFile="./updates/v$version/RELEASE.md"
+          if (-not (Test-Path -LiteralPath $notesFile)) { $notesFile="./build/release-notes.md" }
           gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --json id 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $env:GITHUB_REF_NAME --verify-tag --draft --title "RXSend Tool $env:GITHUB_REF_NAME" --notes-file ./build/release-notes.md
+            gh release create $env:GITHUB_REF_NAME --verify-tag --draft --title "RXSend Tool $env:GITHUB_REF_NAME" --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed' }
           }
           gh release upload $env:GITHUB_REF_NAME ./dist/RXSendTool.exe $zip.FullName ./dist/update.json --clobber

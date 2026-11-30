@@ -13,6 +13,8 @@ internal static class VerifyEndpointPrivacy {
    string api=(string)catalog.GetProperty("Api",flags).GetValue(null,null);
    byte[] bytes=File.ReadAllBytes(path);
    RejectLiteral(bytes,api);RejectLiteral(bytes,new Uri(api).Host);
+   string relay=(string)catalog.GetProperty("RelayApi",flags).GetValue(null,null);
+   if(!string.IsNullOrEmpty(relay)){RejectLiteral(bytes,relay);RejectLiteral(bytes,new Uri(relay).Host);}
    int count=0;
    foreach(object server in (IEnumerable)catalog.GetProperty("Servers",flags).GetValue(null,null)){
     RejectLiteral(bytes,(string)server.GetType().GetField("Host").GetValue(server));count++;

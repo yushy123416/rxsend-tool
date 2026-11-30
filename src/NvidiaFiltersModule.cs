@@ -12,24 +12,24 @@ namespace RxToolbox {
   readonly Label gpu,app,game,result,backup;
   readonly FlatButton detect,choose,apply,restore,open;
   NvidiaEnvironment environment;string selected="";bool busy,checkedOnce,disposed;
-  public NvidiaFiltersModule(ToolContext c):base(c){
+  public NvidiaFiltersModule(ToolContext c):base(c,showScrollbar:false){
    Header("NVIDIA 游戏滤镜","GMod 实验性兼容配置");
    Ui.Label(Page,"GMod 实验性兼容配置",2,78,900,30,Ui.Body,Ui.Muted);
-   var card=new CardPanel{Location=new Point(0,124),Size=new Size(936,208)};Page.Controls.Add(card);
-   Ui.Label(card,"使用前检查",24,16,850,30,Ui.Heading);
-   Ui.Label(card,"NVIDIA 显卡",24,58,140);gpu=Ui.Label(card,"等待检测",172,58,736,32);
-   Ui.Label(card,"NVIDIA App",24,102,140);app=Ui.Label(card,"等待检测",172,102,736,32);
-   Ui.Label(card,"游戏程序",24,146,140);game=Ui.Label(card,"等待检测",172,146,736,42,Ui.Small,Ui.Muted);
-   detect=Ui.Button(Page,"重新检测",0,350,130,()=>RefreshEnvironment());
-   choose=Ui.Button(Page,"选择游戏程序",144,350,156,ChooseGame);
-   open=Ui.Button(Page,"打开 NVIDIA App",314,350,180,OpenApp);
-   var explanation=new CardPanel{Location=new Point(0,410),Size=new Size(936,162)};Page.Controls.Add(explanation);
-   Ui.Label(explanation,"兼容性说明",24,16,850,28,Ui.Heading);
-   Ui.Label(explanation,"尝试为所选 GMod 程序开启驱动中的 Ansel / 滤镜许可，自动备份原设置。\r\nNVIDIA App 仍可能限制游戏；配置写入成功不代表滤镜一定可用。\r\n请先退出游戏。启用后，在 NVIDIA App 开启游戏内覆盖及游戏滤镜，再进游戏按 Alt+F3。",24,52,884,96,Ui.Body,Ui.Muted);
-   apply=Ui.Button(Page,"尝试启用（实验性）",0,594,220,()=>Operate(false),true);
-   restore=Ui.Button(Page,"还原原配置",234,594,156,()=>Operate(true));
-   backup=Ui.Label(Page,"",408,596,516,36,Ui.Small,Ui.Muted);
-   result=Ui.Label(Page,"首次使用会自动检测环境。修改驱动配置时，Windows 会请求管理员权限。",0,650,930,94,Ui.Body,Ui.Muted);
+   var card=new CardPanel{Location=new Point(0,112),Size=new Size(936,168)};Page.Controls.Add(card);
+   Ui.Label(card,"使用前检查",24,12,850,30,Ui.Heading);
+   Ui.Label(card,"NVIDIA 显卡",24,47,140);gpu=Ui.Label(card,"等待检测",172,47,736,32);
+   Ui.Label(card,"NVIDIA App",24,82,140);app=Ui.Label(card,"等待检测",172,82,736,32);
+   Ui.Label(card,"游戏程序",24,117,140);game=Ui.Label(card,"等待检测",172,117,736,42,Ui.Small,Ui.Muted);
+   detect=Ui.Button(Page,"重新检测",0,292,130,()=>RefreshEnvironment());
+   choose=Ui.Button(Page,"选择游戏程序",144,292,156,ChooseGame);
+   open=Ui.Button(Page,"打开 NVIDIA App",314,292,180,OpenApp);
+   var explanation=new CardPanel{Location=new Point(0,342),Size=new Size(936,146)};Page.Controls.Add(explanation);
+   Ui.Label(explanation,"兼容性说明",24,12,850,28,Ui.Heading);
+   Ui.Label(explanation,"尝试为所选 GMod 程序开启驱动中的 Ansel / 滤镜许可，自动备份原设置。\r\nNVIDIA App 仍可能限制游戏；配置写入成功不代表滤镜一定可用。\r\n请先退出游戏。启用后，在 NVIDIA App 开启游戏内覆盖及游戏滤镜，再进游戏按 Alt+F3。",24,42,884,96,Ui.Body,Ui.Muted);
+   apply=Ui.Button(Page,"尝试启用（实验性）",0,502,220,()=>Operate(false),true);
+   restore=Ui.Button(Page,"还原原配置",234,502,156,()=>Operate(true));
+   backup=Ui.Label(Page,"",408,504,516,36,Ui.Small,Ui.Muted);
+   result=Ui.Label(Page,"首次使用会自动检测环境。修改驱动配置时，Windows 会请求管理员权限。",0,548,930,60,Ui.Body,Ui.Muted);
    UpdateButtons();
   }
   async void RefreshEnvironment(){

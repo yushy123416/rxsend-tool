@@ -23,7 +23,8 @@ namespace RxToolbox {
   }
   public static Version ParseVersion(string text){Version v;if(string.IsNullOrWhiteSpace(text)||!Version.TryParse(text.Trim().TrimStart('v','V'),out v)||v.Major<0)throw new InvalidDataException("更新版本号无效");return new Version(v.Major,v.Minor,Math.Max(0,v.Build));}
   public static void Validate(UpdateManifest m){if(m==null)throw new InvalidDataException("更新清单为空");ParseVersion(m.version);HttpData.Https(m.url);if(m.sha256==null||!Regex.IsMatch(m.sha256,"^[a-fA-F0-9]{64}$"))throw new InvalidDataException("更新清单缺少 SHA-256 校验值");if(m.mirrors!=null)foreach(var u in m.mirrors)HttpData.Https(u);}
-  public static UpdateManifest Check(string repo,string mirror){var manifest=CheckCore(repo,mirror,HttpData.Text);if(ParseVersion(manifest.version)>Current)ReleaseAnnouncements.Load(manifest,repo,mirror,HttpData.Text);return manifest;}
+  internal static bool IsNewerRelease(string version){var release=ParseVersion(version);return release>Current||(AppVersion.IsPrerelease&&release==Current);}
+  public static UpdateManifest Check(string repo,string mirror){var manifest=CheckCore(repo,mirror,HttpData.Text);if(IsNewerRelease(manifest.version))ReleaseAnnouncements.Load(manifest,repo,mirror,HttpData.Text);return manifest;}
   internal static UpdateManifest CheckCore(string repo,string mirror,Func<string,string> fetch){
    var sources=new List<string>();if(!string.IsNullOrWhiteSpace(mirror))sources.Add(HttpData.Https(mirror.Trim()).AbsoluteUri);
    Exception error=null;UpdateManifest withoutNotes=null;
@@ -102,7 +103,7 @@ namespace RxToolbox {
    if(busy)return;
    if(string.IsNullOrWhiteSpace(C.Settings.GithubRepo)&&string.IsNullOrWhiteSpace(C.Settings.MirrorUrl)){updateStatus.Text="暂未配置可用更新源";return;}
    busy=true;check.Enabled=false;updateStatus.Text="正在检查更新…";string repo=C.Settings.GithubRepo,mirror=C.Settings.MirrorUrl;bool offer=false;
-   try{var result=await Task.Run(()=>CheckUpdate(repo,mirror));if(Page.IsDisposed)return;if(Updates.ParseVersion(result.version)>Updates.Current){if(pending==null||pending.version!=result.version||pending.sha256!=result.sha256)payload=null;pending=result;C.Window.SetUpdateAvailable(true);updateStatus.Text="发现新版本 "+result.version+"，请查看公告后选择是否更新";check.Text="查看更新公告";offer=true;}else if(pending==null){C.Window.SetUpdateAvailable(false);updateStatus.Text="已是最新版本";}}
+   try{var result=await Task.Run(()=>CheckUpdate(repo,mirror));if(Page.IsDisposed)return;if(Updates.IsNewerRelease(result.version)){if(pending==null||pending.version!=result.version||pending.sha256!=result.sha256)payload=null;pending=result;C.Window.SetUpdateAvailable(true);updateStatus.Text="发现新版本 "+result.version+"，请查看公告后选择是否更新";check.Text="查看更新公告";offer=true;}else if(pending==null){C.Window.SetUpdateAvailable(false);updateStatus.Text="已是最新版本";}}
    catch(Exception ex){if(!Page.IsDisposed){updateStatus.Text=ex.Message;C.Window.SetStatus("检查更新未完成："+ex.Message);}}
    finally{busy=false;if(!Page.IsDisposed)check.Enabled=true;}
    if(offer&&!Page.IsDisposed)await ShowUpdateAnnouncement();

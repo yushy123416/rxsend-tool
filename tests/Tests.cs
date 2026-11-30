@@ -28,7 +28,10 @@ namespace RxToolbox {
   }
   static void PrivacyChecks(){
    using(var rounds=new RoundService(new Settings())){
-    Check(rounds.Servers.Count==10&&rounds.Servers.All(s=>s.Key.StartsWith("server-")&&!s.Key.Contains(s.Host)),"encrypted catalog loads and selection identifiers contain no endpoints");
+    Check(rounds.Servers.Count==13&&rounds.Servers.Select(s=>s.Key).Distinct().Count()==rounds.Servers.Count&&rounds.Servers.All(s=>s.Key.StartsWith("server-")&&!s.Key.Contains(s.Host)),"encrypted catalog loads unique servers and selection identifiers contain no endpoints");
+    var orderedNames=new[]{"娘娘测试服","娘娘测试服(附属)","白菜测试服","猫娘窝测试服","大肥鱼测试服","兑换服",
+     "①服","①服(附属)","②服","③服","④服","⑤服","⑥服"};
+    Check(rounds.Servers.Select(entry=>entry.ShortName).SequenceEqual(orderedNames),"built-in servers follow the configured order with affiliates after their primary servers");
     var server=rounds.Servers[0];var old=new Settings{SelectedServer=server.Host+":"+server.Port,TimerServer=rounds.Servers[1].Host+":"+rounds.Servers[1].Port};
     using(var migrated=new RoundService(old))Check(migrated.Selected.Key==server.Key&&migrated.TimerSelected.Key==rounds.Servers[1].Key,"legacy selections migrate without losing selected servers");
     Check(new ServerEntry{Host=server.Host,Port=server.Port}.ShortName=="未命名服务器","unnamed server never falls back to its endpoint");
@@ -42,6 +45,82 @@ namespace RxToolbox {
    Check(settings.ApiUrl=="https://example.com/private"&&!serialized.Contains("example.com")&&!serialized.Contains("127.0.0.1")&&!serialized.Contains("\"ApiUrl\""),"legacy URL migrates to user-bound encryption and JSON contains no raw endpoints");
    Check(Settings.FromJson(serialized).ApiUrl==settings.ApiUrl,"protected custom URL round trips on the current Windows account");
    settings.ApiUrl=Settings.DefaultApi;Check(settings.ProtectedApiUrl==null&&settings.ApiUrl==Settings.DefaultApi,"default API is resolved from encrypted catalog without persisting URL");
+   settings.RelayApiUrl="http://relay.example.net:9080/api/rounds";
+   serialized=Json.Write(settings);
+   Check(!serialized.Contains("relay.example.net")&&Settings.FromJson(serialized).RelayApiUrl==settings.RelayApiUrl,"custom relay URL round trips without persisting a plaintext address");
+   Reject(()=>settings.ApiUrl=settings.RelayApiUrl,"primary settings still reject HTTP");
+   settings.RelayApiUrl="";
+   Check(settings.ProtectedRelayApiUrl==null&&settings.RelayApiUrl==Settings.DefaultRelayApi,"clearing custom relay restores the packaged default");
+  }
+  static void RoundFeedChecks(){
+   const string primary="https://main.example.net/rounds?source=game",relay="http://relay.example.net:9080/api/rounds";
+   const string valid="{\"server_time\":1795737600,\"servers\":[{\"ip\":\"192.0.2.1\",\"port\":27015,\"updated_at\":1795737600,\"round_time_left\":23}]}";
+   var now=new DateTime(2026,11,27,0,0,0,DateTimeKind.Utc);
+   var calls=new System.Collections.Generic.List<string>();bool primaryOnline=false,relayOnline=true;string primaryBody=valid;
+   var source=new RoundFeedSource((url,viaRelay)=>{
+    calls.Add(url);
+    if(!viaRelay){if(!primaryOnline)throw new WebException("primary offline");return primaryBody;}
+    if(!relayOnline)throw new WebException("relay offline");return valid;
+   });
+   var first=source.Read(primary,relay,now);
+   Check(first.Servers[0].round_time_left==23&&calls.Count==2&&calls[0].StartsWith(primary+"&_")&&calls[1].StartsWith(relay+"?_"),"network failure switches to relay and preserves the primary query");
+   primaryOnline=true;calls.Clear();
+   source.Read(primary,relay,now.AddSeconds(10));
+   Check(calls.Count==1&&calls[0].StartsWith(relay),"working relay avoids repeating the primary timeout on every poll");
+   calls.Clear();
+   source.Read(primary,relay,now.AddMinutes(1));
+   Check(calls.Count==1&&calls[0].StartsWith(primary),"a recovered primary becomes the source after the retry interval");
+   primaryBody="<html>maintenance</html>";calls.Clear();
+   source.Read(primary,relay,now.AddMinutes(2));
+   Check(calls.Count==2&&calls[1].StartsWith(relay),"invalid primary JSON switches to the relay");
+   primaryBody=valid;relayOnline=false;calls.Clear();
+   source.Read(primary,relay,now.AddMinutes(2).AddSeconds(10));
+   Check(calls.Count==2&&calls[0].StartsWith(relay)&&calls[1].StartsWith(primary),"relay failure immediately retries the primary");
+   primaryBody="{\"server_time\":123,\"servers\":[]}";relayOnline=true;calls.Clear();
+   source.Read(primary,relay,now.AddMinutes(3));
+   Check(calls.Count==2&&calls[1].StartsWith(relay),"unusable primary rows switch to the relay");
+   primaryOnline=false;relayOnline=false;calls.Clear();
+   Reject(()=>source.Read(primary,relay,now.AddMinutes(4)),"both failing sources surface an error");
+   Check(calls.Count==2,"both unavailable sources are attempted once per refresh");
+   calls.Clear();
+   Reject(()=>source.Read(primary,null,now.AddMinutes(5)),"a missing relay preserves the primary error");
+   Check(calls.Count==1&&calls[0].StartsWith(primary),"without a relay only the primary is requested");
+  }
+  static RoundSnapshot RestartSample(int rounds,int seconds,double age=0){
+   return new RoundSnapshot{Data=new ApiServer{rounds_left=rounds,round_time_left=seconds},BaseAge=age,Stamp=System.Diagnostics.Stopwatch.GetTimestamp()};
+  }
+  static void RestartReminderChecks(){
+   var main=new ServerEntry{Name="①服"};
+   var affiliate=new ServerEntry{Name="①服(附属)"};
+   var exchange=new ServerEntry{Name="[CN]Neo RXBreach 兑换服|社区"};
+   var reminder=new RestartReminder(new[]{main,affiliate,exchange});
+   Check(Settings.FromJson("{}").RestartReminderEnabled&&!Settings.FromJson(Json.Write(new Settings{RestartReminderEnabled=false})).RestartReminderEnabled,"restart reminder defaults on for existing settings and saves the off preference");
+   main.Round=RestartSample(0,61);
+   Check(!reminder.ShouldNotify(main,true),"restart reminder waits until the final minute");
+   main.Round=RestartSample(0,61,1);
+   Check(!reminder.ShouldNotify(main,false)&&reminder.ShouldNotify(main,true),"restart reminder fires at 60 seconds using the sample age and honors its switch");
+   main.Round=RestartSample(0,33);
+   Check(!reminder.ShouldNotify(main,true),"countdown updates do not repeat a restart reminder");
+   affiliate.Round=RestartSample(0,152,92);
+   Check(!reminder.ShouldNotify(affiliate,true),"restart reminder rejects stale round data");
+   affiliate.Round=RestartSample(0,0);
+   Check(!reminder.ShouldNotify(affiliate,true),"restart reminder does not fire after the countdown expires");
+   affiliate.Round=RestartSample(-1,25);
+   Check(!reminder.ShouldNotify(affiliate,true),"restart reminder requires zero remaining rounds");
+   affiliate.Round=RestartSample(0,25);
+   Check(reminder.ShouldNotify(affiliate,true),"another server can remind independently when a refresh arrives inside the final minute");
+   exchange.Round=RestartSample(0,60);
+   Check(!reminder.ShouldNotify(exchange,true),"the exchange server never triggers a restart reminder");
+   exchange.Name="兑换中心";
+   Check(!reminder.ShouldNotify(exchange,true),"an updated name does not remove the built-in exchange server exclusion");
+   main.Round=RestartSample(-1,-1);
+   Check(!reminder.ShouldNotify(main,true),"an idle sample does not trigger a restart reminder");
+   main.Round=RestartSample(0,20);
+   Check(!reminder.ShouldNotify(main,true),"a transient idle sample does not repeat the last reminder");
+   main.Round=RestartSample(1,50);
+   Check(!reminder.ShouldNotify(main,false),"a positive round count re-arms the reminder even while disabled");
+   main.Round=RestartSample(0,60);
+   Check(reminder.ShouldNotify(main,true),"a later restart cycle can trigger another reminder");
   }
   static void NvidiaChecks(){
    Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NvidiaApi.DrsSetting))==12320&&System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NvidiaApi.DrsSetting),"Current").ToInt32()==8220,"NVAPI setting ABI matches NVIDIA header including both 4100-byte unions");
@@ -107,6 +186,8 @@ namespace RxToolbox {
    Reject(()=>SteamConnect.BuildUri("127.0.0.1;+quit",27015),"reject command injection in connection target");
    Reject(()=>SteamConnect.BuildUri("127.0.0.1",0),"reject invalid game port");
    Check(SteamConnect.BuildUri("::1",27015)=="steam://connect/[::1]:27015","IPv6 connection target is bracketed");
+   var launchGame=SteamConnect.BuildGameStartInfo();
+   Check(launchGame.UseShellExecute&&launchGame.FileName=="steam://run/4000"&&launchGame.Arguments=="","the reminder launches GMod through Steam with no automatic server connection");
    var direct=SteamConnect.BuildStartInfo(SteamConnect.BuildUri("127.0.0.1",27015));
    Check(direct.UseShellExecute&&direct.FileName=="steam://rungame/4000/76561202255233023/%2Bconnect%20127.0.0.1%3A27015"&&direct.Arguments=="","Steam uses Neobreach rungame protocol to request GMod connection");
    var fallback=SteamConnect.BuildStartInfo(SteamConnect.BuildUri("::1",27015));
@@ -211,6 +292,8 @@ namespace RxToolbox {
    PlayerQueryChecks();Task.Run((Func<Task>)ServerDetailsChecks).GetAwaiter().GetResult();
    SingleInstanceChecks();
    PrivacyChecks();
+   RoundFeedChecks();
+   RestartReminderChecks();
    var fs=new Settings();Check(!FullscreenOverlay.IsAuthorized(fs),"fullscreen defaults off");
    fs.ExperimentalFullscreen=true;Check(!FullscreenOverlay.IsAuthorized(fs),"fullscreen cannot activate without current risk consent");
    fs.FullscreenConsentVersion=FullscreenRiskDialog.ConsentVersion;Check(FullscreenOverlay.IsAuthorized(Settings.FromJson(Json.Write(fs))),"confirmed fullscreen enable survives settings restart round trip");

@@ -55,10 +55,6 @@ namespace RxToolbox {
   protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowTheme(Handle,"Explorer",null);}
   public BufferedPanel(){DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw,true);}
  }
- internal sealed class ServerListView : ListView {
-  public ServerListView(){DoubleBuffered=true;SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);}
-  protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);Native.SendMessage(Handle,0x1036,(IntPtr)0x10000,(IntPtr)0x10000);}
- }
  internal class CardPanel : Panel {
   public CardPanel(){DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw,true);BackColor=Ui.Card;Padding=new Padding(1);}
   protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);Invalidate(true);}

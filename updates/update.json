@@ -1,9 +1,9 @@
 {
-  "version": "1.0.4",
-  "url": "https://gitee.com/ysyyyy/rxsend-tool/raw/main/updates/v1.0.4/RXSendTool.exe",
-  "sha256": "cfa127a56e29fbaaea0c996b2d9d480871a7413c984ac730014a39870867b822",
+  "version": "1.0.5",
+  "url": "https://gitee.com/ysyyyy/rxsend-tool/raw/main/updates/v1.0.5/RXSendTool.exe",
+  "sha256": "d6a3354726e6c45bbb7e483a0ae0235bb2ed57839f14e68b24715c6c8009db6e",
   "mirrors": [
-    "https://github.com/yushy123416/rxsend-tool/releases/download/v1.0.4/RXSendTool.exe"
+    "https://github.com/yushy123416/rxsend-tool/releases/download/v1.0.5/RXSendTool.exe"
   ],
-  "notes": "- 解决了gmod视频设置为全屏时无法使用屏幕准星和悬浮窗的问题。\n- 修复实验性全屏只识别 `gmod_win64.exe`，遗漏实际为 x64 的 `gmod.exe`，导致开关已启用却始终等待游戏的问题。\n- 工具与原生加载器统一支持两种进程名，并校验实际 AMD64 架构及 GMod 安装标记；后台辅助进程不作为游戏窗口，多个有效窗口仍提示只保留一个。"
+  "notes": "- 新增服务器重启提醒，在“自动进服”页默认开启。服务器剩余 **0 回合**、倒计时进入**最后 1 分钟**时，每台服务器每次重启提醒一次。\n- 重启提醒会发送 Windows 通知。\n- 新增①服（附属）、娘娘测试服（附属）和大肥鱼测试服，内置服务器增至 13 台。\n- 优化侧栏页面的上下切换和窗口缩放。更新回合计时及服务器信息页的列表滚动条，自动进服列表会随服务器数量增加行数。"
 }

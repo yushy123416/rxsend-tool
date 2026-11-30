@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 namespace RxToolbox {
  internal static class SteamConnect {
+  const string GmodAppId="4000";
   internal static string BuildUri(string host,int port){
    IPAddress address;if(!IPAddress.TryParse(host,out address)||port<1||port>65535)throw new ArgumentException("服务器地址无效");
    string endpoint=address.AddressFamily==System.Net.Sockets.AddressFamily.InterNetworkV6?"["+address+"]":address.ToString();
@@ -16,12 +17,18 @@ namespace RxToolbox {
   internal static void Open(string uri){
    Process.Start(BuildStartInfo(uri));
   }
+  internal static void OpenGame(){
+   Process.Start(BuildGameStartInfo());
+  }
+  internal static ProcessStartInfo BuildGameStartInfo(){
+   return new ProcessStartInfo("steam://run/"+GmodAppId){UseShellExecute=true};
+  }
   internal static ProcessStartInfo BuildStartInfo(string uri){
    const string prefix="steam://connect/";
    if(uri==null||!uri.StartsWith(prefix,StringComparison.Ordinal))throw new ArgumentException("服务器地址无效");
    Uri parsed; if(!Uri.TryCreate("http://"+uri.Substring(prefix.Length),UriKind.Absolute,out parsed)||BuildUri(parsed.Host.Trim('[',']'),parsed.Port)!=uri)throw new ArgumentException("服务器地址无效");
    string target=uri.Substring(prefix.Length);
-   return new ProcessStartInfo("steam://rungame/4000/76561202255233023/"+Uri.EscapeDataString("+connect "+target)){UseShellExecute=true};
+   return new ProcessStartInfo("steam://rungame/"+GmodAppId+"/76561202255233023/"+Uri.EscapeDataString("+connect "+target)){UseShellExecute=true};
   }
  }
  internal sealed class AutoJoinService : IDisposable {

@@ -23,6 +23,7 @@ namespace RxToolbox {
    requests.Clear();result=Updates.CheckCore(Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>{requests.Add(url);if(requests.Count==1)throw new IOException("offline");return Json.Write(release);});
    Check(requests.Count==2&&requests[1].Contains("github.com/")&&result.SourceLabel=="GitHub"&&result.notes==release.notes,"Offline Gitee must fall back to GitHub announcement");
    int calls=0;result=Updates.CheckCore(Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>++calls==1?"<html>unavailable</html>":Json.Write(release));Check(calls==2&&result.SourceLabel=="GitHub","Invalid Gitee content must fall back");
+   calls=0;result=Updates.CheckCore(Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>{var manifest=Release("Notes");if(++calls==1)manifest.version+="pre";return Json.Write(manifest);});Check(calls==2&&result.SourceLabel=="GitHub","Prerelease version in the mirror manifest must fall back");
    calls=0;result=Updates.CheckCore(Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>Json.Write(++calls==1?Release(" "):release));Check(calls==2&&result.notes==release.notes&&result.SourceLabel=="GitHub","Missing Gitee announcement must fall back");
    calls=0;result=Updates.CheckCore(Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>{calls++;if(calls==2)throw new IOException("offline");return Json.Write(Release(null));});Check(calls==2&&result.version==release.version&&result.notes==null,"Valid release survives both announcements being unavailable");
    calls=0;result=Updates.CheckCore(Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>{var m=++calls==1?Release(null):release;if(calls==1)m.version="2.0.0";return Json.Write(m);});Check(result.version=="2.0.0"&&result.notes==null,"Older GitHub announcement cannot downgrade newer Gitee release");
@@ -66,17 +67,31 @@ namespace RxToolbox {
    ReleaseAnnouncements.Load(manifest,Updates.DefaultRepository,Updates.DefaultMirrorUrl,url=>{throw new IOException("offline");});Check(manifest.ReleaseNotes==manifest.notes,"All release sources failing must keep update choice available");
   }
   static async Task RunChecks(MainWindow form){
+    var pageModules=(List<IToolModule>)typeof(MainWindow).GetField("modules",Private).GetValue(form);
+    var navigation=All(form).OfType<FlatButton>().Where(button=>button.Navigation).ToArray();
+    var host=pageModules[0].View.Parent;
+    navigation[1].PerformClick();
+    Check(pageModules[1].View.Left==0&&pageModules[1].View.Top>0,"Selecting a lower page must slide in from below");
+    navigation[0].PerformClick();
+    Check(pageModules[0].View.Left==0&&pageModules[0].View.Top<0,"Selecting a higher page must slide in from above");
+    foreach(var button in navigation.Skip(1))button.PerformClick();
+    var active=pageModules.Last().View;
+    var originalSize=form.Size;
+    form.Size=form.MinimumSize;
+    await Task.Delay(200);
+    Check(pageModules.Count(m=>m.View.Visible)==1&&active.Visible&&active.Bounds==host.ClientRectangle&&navigation.Count(button=>button.Selected)==1&&navigation.Last().Selected,"Rapid navigation and resizing must leave one page and one selection at the correct size");
+    form.Size=originalSize;
     var module=((List<IToolModule>)typeof(MainWindow).GetField("modules",Private).GetValue(form)).OfType<SettingsModule>().Single();
     var badge=All(form).OfType<UpdateBadge>().Single();int fetched=0,decisions=0,downloaded=0,installed=0;
     var release=Release("### 更新体验，由你掌控\n\n- 新增更新公告，升级前先了解本次变化。\n- 支持暂不更新，随时从左上角重新查看。\n- 公告优先从 Gitee 获取，失败自动切换 GitHub。\n\n### 稳定性改进\n\n- 保留下载校验与失败重试，保护当前版本。");
-    module.CheckUpdate=(repo,mirror)=>{fetched++;var same=Release("No changes");same.version=Updates.Current.ToString(3);return same;};
+    Check(Updates.IsNewerRelease(Updates.Current.ToString(3))==AppVersion.IsPrerelease,"Only a prerelease should offer the same-number stable release");
+    module.CheckUpdate=(repo,mirror)=>{fetched++;var same=Release("No changes");same.version=AppVersion.IsPrerelease?"0.0.0":Updates.Current.ToString(3);return same;};
     module.ConfirmUpdate=(m,ready)=>{decisions++;return DialogResult.Cancel;};
     module.DownloadUpdate=m=>{downloaded++;return "test-payload";};module.ApplyUpdate=(file,m)=>{installed++;};
     await module.CheckForUpdates();Check(!badge.Visible&&decisions==0&&downloaded==0,"Latest version must not prompt or download");
     module.CheckUpdate=(repo,mirror)=>{fetched++;return release;};
     module.ConfirmUpdate=(m,ready)=>{decisions++;return Decide(form,m,ready,"update-announcement",d=>All(d).OfType<FlatButton>().Single(b=>b.Text=="暂不更新").PerformClick());};
     await module.CheckForUpdates();Check(badge.Visible&&decisions==1&&downloaded==0&&installed==0,"Deferring startup update must preserve reminder without downloading");
-    typeof(MainWindow).GetMethod("SelectModule",Private).Invoke(form,new object[]{6});for(int i=0;i<10;i++)typeof(MainWindow).GetMethod("Animate",Private).Invoke(form,new object[]{null,EventArgs.Empty});
     Capture(form,"update-reminder");
     module.ConfirmUpdate=(m,ready)=>{decisions++;return Decide(form,m,ready,null,d=>d.Close());};
     badge.AccessibilityObject.DoDefaultAction();

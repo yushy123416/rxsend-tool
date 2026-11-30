@@ -17,6 +17,7 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
     & "$root/build/RxToolbox.Tests.exe"
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+    & "$root/tests/FullscreenDiscovery.ps1"
 }
 Copy-Item "$root/LICENSE" "$dist/LICENSE" -Force
 Copy-Item "$root/THIRD-PARTY-NOTICES.md" "$dist/THIRD-PARTY-NOTICES.md" -Force

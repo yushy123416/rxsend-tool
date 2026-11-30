@@ -1,9 +1,10 @@
 param([Parameter(Mandatory=$true)][string]$ConfigPath)
 $ErrorActionPreference='Stop'
 # Input stays local. Commit the generated ciphertext, never the input JSON.
-$config=Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+$config=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $uri=$null
 if(-not [Uri]::TryCreate($config.Api,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -ne 'https' -or $uri.UserInfo){throw 'Expected an HTTPS API endpoint'}
+if($config.RelayApi -and (-not [Uri]::TryCreate($config.RelayApi,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -notin @('http','https') -or $uri.UserInfo -or $uri.Fragment)){throw 'Expected an HTTP or HTTPS relay endpoint'}
 if(@($config.Servers).Count -eq 0){throw 'Expected at least one server'}
 foreach($server in $config.Servers){
     $address=$null
