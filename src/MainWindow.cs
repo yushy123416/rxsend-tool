@@ -177,11 +177,12 @@ namespace RxToolbox {
  }
  internal sealed class RoundsModule : ToolModule {
   public override string Title{get{return "回合计时";}}public override string Symbol{get{return "◷";}}
-  readonly ServerListView list;readonly ImageList rowHeight;readonly Label time,name,phase,rounds,details,syncStatus;readonly FlatButton overlay,refresh;
+  readonly ServerListView list;readonly ImageList rowHeight;readonly Label time,name,phase,mode,rounds,details,syncStatus;readonly FlatButton overlay,refresh;
   public RoundsModule(ToolContext c):base(c){
    Header("回合计时","服务器状态，一眼掌握。");
    var card=new CardPanel{Location=new Point(0,124),Size=new Size(936,160)};Page.Controls.Add(card);
-   Ui.Label(card,"当前服务器",24,19,206,24,Ui.Small,Ui.Muted);name=Ui.Label(card,"娘娘测试服",24,52,208,36,Ui.Heading);
+   Ui.Label(card,"当前服务器",24,12,206,24,Ui.Small,Ui.Muted);name=Ui.Label(card,"娘娘测试服",24,38,208,36,Ui.Heading);
+   mode=Ui.Label(card,"对局：未知",24,78,208,26,Ui.Small,Ui.Muted);
    phase=Ui.Label(card,"等待同步",24,105,184,26,Ui.Body,Ui.Accent);
    Ui.Line(card,244,29,1,100);time=Ui.Label(card,"--:--",266,28,242,88,Ui.Number,Ui.Accent);Ui.Label(card,"当前阶段剩余时间",277,118,225,22,Ui.Small,Ui.Muted);
    Ui.Line(card,530,29,1,100);rounds=Ui.Label(card,"剩余回合  —",557,33,350,34,Ui.Heading);details=Ui.Label(card,"",557,81,350,50,Ui.Body,Ui.Muted);
@@ -193,14 +194,14 @@ namespace RxToolbox {
    var table=new CardPanel{Location=new Point(0,404),Size=new Size(936,264)};Page.Controls.Add(table);
    list=new ServerListView{Location=new Point(1,5),Size=new Size(934,254),View=System.Windows.Forms.View.Details,FullRowSelect=true,HideSelection=false,MultiSelect=false,BorderStyle=BorderStyle.None,BackColor=Ui.Card,ForeColor=Ui.Text,Font=Ui.Body,HeaderStyle=ColumnHeaderStyle.Nonclickable,OwnerDraw=true,AccessibleName="服务器状态列表"};
    rowHeight=new ImageList{ImageSize=new Size(1,36),ColorDepth=ColorDepth.Depth32Bit};list.SmallImageList=rowHeight;
-   list.Columns.Add("服务器",168);list.Columns.Add("阶段",126);list.Columns.Add("剩余回合",98);list.Columns.Add("倒计时",104);list.Columns.Add("人数",88);list.Columns.Add("延迟",96);list.Columns.Add("地图",230);
+   list.Columns.Add("服务器",152);list.Columns.Add("对局类型",126);list.Columns.Add("阶段",112);list.Columns.Add("剩余回合",92);list.Columns.Add("倒计时",96);list.Columns.Add("人数",80);list.Columns.Add("延迟",86);list.Columns.Add("地图",166);
    list.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e){using(var b=new SolidBrush(Ui.Card))e.Graphics.FillRectangle(b,e.Bounds);TextRenderer.DrawText(e.Graphics,e.Header.Text,Ui.Small,new Rectangle(e.Bounds.X+14,e.Bounds.Y,e.Bounds.Width-18,e.Bounds.Height),Ui.Muted,TextFormatFlags.VerticalCenter|Ui.PaintFlags);using(var pen=new Pen(Ui.Border))e.Graphics.DrawLine(pen,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);};
    list.DrawItem+=delegate(object sender,DrawListViewItemEventArgs e){};
    list.DrawSubItem+=delegate(object sender,DrawListViewSubItemEventArgs e){
     var bounds=e.Bounds;using(var b=new SolidBrush(e.Item.Selected?Ui.Selection:Ui.Card))e.Graphics.FillRectangle(b,bounds);
     using(var pen=new Pen(Color.FromArgb(237,240,246)))e.Graphics.DrawLine(pen,bounds.Left,bounds.Bottom-1,bounds.Right,bounds.Bottom-1);
     if(e.ColumnIndex==0&&e.Item.Selected)using(var b=new SolidBrush(Ui.Accent))e.Graphics.FillRectangle(b,bounds.Left,bounds.Top+7,3,bounds.Height-14);
-    Color color=e.ColumnIndex==3?Ui.Accent:e.ColumnIndex==1?Ui.PhaseColor(e.SubItem.Text):Ui.Text;
+    Color color=e.ColumnIndex==4?Ui.Accent:e.ColumnIndex==2?Ui.PhaseColor(e.SubItem.Text):Ui.Text;
     TextRenderer.DrawText(e.Graphics,e.SubItem.Text,Ui.Body,new Rectangle(bounds.X+14,bounds.Y,bounds.Width-20,bounds.Height),color,TextFormatFlags.VerticalCenter|Ui.PaintFlags|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    };
    list.SelectedIndexChanged+=delegate{
@@ -212,15 +213,16 @@ namespace RxToolbox {
    table.Controls.Add(new ServerListFrame(list));
    C.Rounds.Changed+=Changed;Changed();
   }
-  void Changed(){if(Page.IsDisposed)return;while(list.Items.Count<C.Rounds.Servers.Count){var s=C.Rounds.Servers[list.Items.Count];var item=new ListViewItem(new[]{s.ShortName,"等待同步","—","--:--","—","—","—"}){Tag=s.Key};list.Items.Add(item);if(s.Key==C.Settings.SelectedServer)item.Selected=true;}Tick();}
+  void Changed(){if(Page.IsDisposed)return;while(list.Items.Count<C.Rounds.Servers.Count){var s=C.Rounds.Servers[list.Items.Count];var item=new ListViewItem(new[]{s.ShortName,"未知","等待同步","—","--:--","—","—","—"}){Tag=s.Key};list.Items.Add(item);if(s.Key==C.Settings.SelectedServer)item.Selected=true;}Tick();}
   public override void Tick(){
    if(!Page.Visible)return;
    overlay.Text=C.Settings.TimerVisible?"关闭悬浮计时":"开启悬浮计时";refresh.Enabled=!C.Rounds.Busy;
    var s=C.Rounds.Selected;var r=s==null?null:s.Round;name.Text=s==null?"选择服务器":s.ShortName;time.Text=Ui.Time(r==null?-1:r.Remaining(C.Settings.OffsetSeconds));
+   mode.Text="对局："+(r==null?"未知":r.ModeName);
    phase.Text=r==null?"等待同步":r.Stale?"数据过期":Privacy.Redact(r.Data.round_phase);time.ForeColor=Ui.PhaseColor(phase.Text);rounds.Text="剩余回合  "+(r==null||r.Stale||r.Data.rounds_left<0?"—":r.Data.rounds_left.ToString());
    details.Text=s==null||s.Info==null?"":Privacy.Redact(s.Info.Map)+"\n"+s.Info.Players+" / "+s.Info.MaxPlayers+" 人";
    syncStatus.Text=C.Rounds.Error??"";
-   list.BeginUpdate();try{for(int i=0;i<list.Items.Count;i++){var e=C.Rounds.Servers[i];var q=e.Round;bool fresh=q!=null&&!q.Stale;string[] values={e.ShortName,q==null?"等待同步":q.Stale?"数据过期":Privacy.Redact(q.Data.round_phase),fresh&&q.Data.rounds_left>=0?q.Data.rounds_left.ToString():"—",Ui.Time(q==null?-1:q.Remaining(C.Settings.OffsetSeconds)),e.Info==null?"—":e.Info.Players+"/"+e.Info.MaxPlayers,e.InfoError!=null?"—":e.Info==null?"—":e.Info.Latency+" ms",e.Info==null?"—":Privacy.Redact(e.Info.Map)};for(int k=0;k<values.Length;k++)if(list.Items[i].SubItems[k].Text!=values[k])list.Items[i].SubItems[k].Text=values[k];}}finally{list.EndUpdate();}
+   list.BeginUpdate();try{for(int i=0;i<list.Items.Count;i++){var e=C.Rounds.Servers[i];var q=e.Round;bool fresh=q!=null&&!q.Stale;string[] values={e.ShortName,q==null?"未知":q.ModeName,q==null?"等待同步":q.Stale?"数据过期":Privacy.Redact(q.Data.round_phase),fresh&&q.Data.rounds_left>=0?q.Data.rounds_left.ToString():"—",Ui.Time(q==null?-1:q.Remaining(C.Settings.OffsetSeconds)),e.Info==null?"—":e.Info.Players+"/"+e.Info.MaxPlayers,e.InfoError!=null?"—":e.Info==null?"—":e.Info.Latency+" ms",e.Info==null?"—":Privacy.Redact(e.Info.Map)};for(int k=0;k<values.Length;k++)if(list.Items[i].SubItems[k].Text!=values[k])list.Items[i].SubItems[k].Text=values[k];}}finally{list.EndUpdate();}
   }
   public override void Dispose(){C.Rounds.Changed-=Changed;base.Dispose();rowHeight.Dispose();}
  }

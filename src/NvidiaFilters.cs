@@ -19,7 +19,8 @@ namespace RxToolbox {
  }
  internal static class NvidiaFilters {
   // Public NVIDIA NvApiDriverSettings.h: ANSEL_ENABLE, ANSEL_ALLOWLISTED, ANSEL_ALLOW.
-  internal static readonly uint[] SettingIds={0x1075D972,0x1085DA8A,0x1035DB89};
+  internal const uint AllowlistedId=0x1085DA8A;
+  internal static readonly uint[] SettingIds={0x1075D972,AllowlistedId,0x1035DB89};
   internal const string OwnProfile="RXSend Tool - Garry's Mod";
   internal static string BackupPath{get{return Path.Combine(Settings.Folder,"nvidia-gmod-backup.json");}}
   // DRS stores application paths in lowercase with forward slashes. Keep the full
@@ -61,7 +62,7 @@ namespace RxToolbox {
   }
   static void EnsureClosed(){foreach(string name in new[]{"gmod","gmod_win64","hl2"})foreach(var process in Process.GetProcessesByName(name))using(process)throw new InvalidOperationException("请先退出 GMod，再修改或还原滤镜配置。");}
   internal static void ValidateBackup(NvidiaFilterBackup backup){
-   if(backup==null||backup.Version!=1||!IsGmodProfile(backup.Profile)||string.IsNullOrWhiteSpace(backup.Executable)||backup.Settings==null||backup.Settings.Count!=SettingIds.Length||backup.Settings.Any(s=>s==null)||!backup.Settings.Select(s=>s.Id).OrderBy(x=>x).SequenceEqual(SettingIds.OrderBy(x=>x)))throw new InvalidOperationException("滤镜备份无效，已停止操作并保留文件。");
+   if(backup==null||(backup.Version!=1&&backup.Version!=2)||!IsGmodProfile(backup.Profile)||string.IsNullOrWhiteSpace(backup.Executable)||backup.Settings==null||backup.Settings.Any(s=>s==null)||!backup.Settings.Select(s=>s.Id).OrderBy(x=>x).SequenceEqual((backup.Version==1?SettingIds:new[]{AllowlistedId}).OrderBy(x=>x)))throw new InvalidOperationException("滤镜备份无效，已停止操作并保留文件。");
    if(!string.IsNullOrEmpty(backup.AddedApplication)&&!SameApplicationPath(backup.AddedApplication,backup.Executable))throw new InvalidOperationException("滤镜备份中的程序路径不匹配。");
   }
   internal static void WriteBackup(NvidiaFilterBackup backup){Directory.CreateDirectory(Settings.Folder);string temp=BackupPath+".tmp";File.WriteAllText(temp,Json.Write(backup));if(File.Exists(BackupPath))File.Replace(temp,BackupPath,null);else File.Move(temp,BackupPath);}
@@ -71,18 +72,21 @@ namespace RxToolbox {
    using(var api=new NvidiaApi()){
     api.Open();StageApply(api,executable,WriteBackup);
    }
-   using(var api=new NvidiaApi()){api.Open();string registered;var profile=api.Application(executable,out registered);if(profile==IntPtr.Zero||!IsGmodProfile(api.ProfileName(profile))||SettingIds.Any(id=>{var s=api.Read(profile,id);return !s.UserValue||s.Value!=1;}))throw new InvalidOperationException("写入后的驱动配置校验失败，请使用还原按钮恢复原配置。");}
+   using(var api=new NvidiaApi()){api.Open();string registered;var profile=api.Application(executable,out registered);if(profile==IntPtr.Zero||!IsGmodProfile(api.ProfileName(profile))||api.Read(profile,AllowlistedId).Value!=1)throw new InvalidOperationException("写入后的驱动配置校验失败，请使用还原按钮恢复原配置。");}
    var saved=Json.Read<NvidiaFilterBackup>(File.ReadAllText(BackupPath));saved.Applied=true;WriteBackup(saved);
   }
   internal static void StageApply(INvidiaProfileApi api,string executable,Action<NvidiaFilterBackup> persist){
     string registered;IntPtr profile=api.Application(executable,out registered);bool add=profile==IntPtr.Zero;
     if(!add&&!IsGmodProfile(api.ProfileName(profile)))throw new InvalidOperationException("此程序使用其他游戏的驱动配置。为避免影响其他游戏，已停止修改。");
     if(add){profile=api.Profile(OwnProfile);if(profile==IntPtr.Zero)profile=api.CreateProfile(OwnProfile);}
-    var backup=new NvidiaFilterBackup{Executable=executable,Profile=api.ProfileName(profile),AddedApplication=add?executable:null};
-    foreach(uint id in SettingIds)backup.Settings.Add(api.Read(profile,id));
+    var backup=new NvidiaFilterBackup{Version=2,Executable=executable,Profile=api.ProfileName(profile),AddedApplication=add?executable:null};
+    var allowlisted=api.Read(profile,AllowlistedId);
+    backup.Settings.Add(allowlisted);
     // Save recovery information BEFORE any persistent driver change. A failed save keeps it for recovery.
     persist(backup);
-    if(add)api.AddApplication(profile,executable);foreach(uint id in SettingIds)api.Write(profile,id,1);api.Save();
+    if(add)api.AddApplication(profile,executable);
+    if(allowlisted.Value!=1)api.Write(profile,AllowlistedId,1);
+    if(add||allowlisted.Value!=1)api.Save();
   }
   internal static void Restore(){
    var backup=Json.Read<NvidiaFilterBackup>(File.ReadAllText(BackupPath));ValidateBackup(backup);EnsureClosed();
@@ -100,7 +104,7 @@ namespace RxToolbox {
     foreach(var item in backup.Settings){var current=api.Read(profile,item.Id);bool old=current.UserValue==item.UserValue&&(!item.UserValue||current.Value==item.Value);bool ours=current.UserValue&&current.Value==1;if(!old&&!ours)throw new InvalidOperationException("滤镜配置已被其他程序改动，已停止还原并保留备份。");}
     string added=null;
     if(!string.IsNullOrEmpty(backup.AddedApplication)){string registered;IntPtr mapped=api.Application(backup.Executable,out registered);if(mapped!=IntPtr.Zero){if(mapped!=profile||!SameApplicationPath(registered,backup.AddedApplication))throw new InvalidOperationException("游戏程序的驱动关联已改变，已停止还原。");added=registered;}}
-    foreach(var item in backup.Settings){if(item.UserValue)api.Write(profile,item.Id,item.Value);else api.DeleteSetting(profile,item.Id);}
+    foreach(var item in backup.Settings){var current=api.Read(profile,item.Id);if(current.UserValue==item.UserValue&&(!item.UserValue||current.Value==item.Value))continue;if(item.UserValue)api.Write(profile,item.Id,item.Value);else api.DeleteSetting(profile,item.Id);}
     if(added!=null)api.DeleteApplication(profile,added);
     api.Save();
     return true;
@@ -111,7 +115,7 @@ namespace RxToolbox {
    try{using(var identity=WindowsIdentity.GetCurrent())if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))throw new InvalidOperationException("需要管理员权限才能写入 NVIDIA 驱动配置。");
     using(var operation=new System.Threading.Mutex(false,"Local\\RxToolbox.NvidiaFilters")){
      if(!operation.WaitOne(0))throw new InvalidOperationException("另一项滤镜配置操作正在进行，请稍后重试。");
-     try{if(args[1]=="apply"){Apply(args[2]);message="已写入并校验驱动配置。请开启 NVIDIA 游戏内覆盖和“游戏滤镜和照片模式”，重启 GMod 后按 Alt+F3 验证。若仍提示不支持，说明此版本 NVIDIA App / 驱动限制了该游戏。";}else if(args[1]=="restore"){Restore();message="已还原原有驱动设置。请重启 GMod。";}else throw new ArgumentException("未知的滤镜操作");}finally{operation.ReleaseMutex();}
+     try{if(args[1]=="apply"){Apply(args[2]);message="已写入并校验驱动配置。请开启 NVIDIA 游戏内覆盖和“游戏滤镜和照片模式”，重启 GMod 后按 Alt+F3 验证。若仍提示不支持，说明此版本 NVIDIA App / 驱动限制了该游戏。";}else if(args[1]=="restore"){Restore();message="已还原原有驱动设置。请重启 GMod。";}else if(args[1]=="protect-session"||args[1]=="restore-overlay"){EnsureClosed();message=NvidiaOverlayProtection.Change(args[1]=="restore-overlay");}else throw new ArgumentException("未知的滤镜操作");}finally{operation.ReleaseMutex();}
     }
    }catch(Exception e){Log.Write(e);message=e.Message;code=1;}
    Directory.CreateDirectory(Settings.Folder);File.WriteAllText(result,Json.Write(message));Environment.ExitCode=code;

@@ -51,7 +51,7 @@ namespace RxToolbox {
   public TimerOverlay(Settings s,RoundService rounds):base(false){settings=s;service=rounds;Location=new Point(s.TimerX,s.TimerY);}
   public void Update(ServerEntry server,string error){
    var appearance=settings.TimerAppearance;var content=TimerContent.From(server,settings.OffsetSeconds);
-   string key=content.Name+content.Time+content.Phase+content.Rounds+Json.Write(appearance);if(key==last)return;last=key;
+   string key=content.Name+content.Time+content.Phase+content.Rounds+content.Mode+Json.Write(appearance);if(key==last)return;last=key;
    using(var bitmap=TimerRenderer.Render(appearance,content)){using(var g=Graphics.FromImage(bitmap))using(var brush=new SolidBrush(Color.FromArgb(1,0,0,0)))g.FillRectangle(brush,0,0,bitmap.Width,20);var p=Location;if(!Screen.AllScreens.AnyIntersect(new Rectangle(p,bitmap.Size)))p=new Point(Screen.PrimaryScreen.WorkingArea.Left+32,Screen.PrimaryScreen.WorkingArea.Top+80);Present(bitmap,p.X,p.Y);}
   }
   bool NameHit(Point point){var p=settings.TimerAppearance.Parts[0];return p.Visible&&new Rectangle(p.X+p.Width-30,p.Y+p.Height/2-18,36,36).Contains(point);}

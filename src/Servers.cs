@@ -11,11 +11,12 @@ using System.Threading.Tasks;
 
 namespace RxToolbox {
  public sealed class ApiEnvelope { public long server_time; public List<ApiServer> servers; }
- public sealed class ApiServer { public string server_name,ip,round_phase; public int port,rounds_left=-1,round_time_left=-1; public long updated_at; }
+ public sealed class ApiServer { public string server_name,ip,round_phase,mode_name; public int port,rounds_left=-1,round_time_left=-1; public long updated_at; }
  public sealed class RoundSnapshot {
   public ApiServer Data; public double BaseAge; public long Stamp;
   public double Age { get { return BaseAge+(Stopwatch.GetTimestamp()-Stamp)/(double)Stopwatch.Frequency; } }
   public bool Stale { get { return Age>90; } }
+  public string ModeName { get { return Stale?"数据过期":string.IsNullOrWhiteSpace(Data.mode_name)?"未知":Privacy.Redact(Data.mode_name); } }
   public int Remaining(int offset) { return Data.round_time_left<0 || Stale ? -1 : Math.Max(0,Data.round_time_left-(int)Age+offset); }
   public static RoundSnapshot Create(ApiServer s,long serverTime,DateTime now) {
    double local= (now.ToUniversalTime()-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds;

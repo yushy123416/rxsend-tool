@@ -55,6 +55,15 @@ namespace RxToolbox {
   static void RoundFeedChecks(){
    const string primary="https://main.example.net/rounds?source=game",relay="http://relay.example.net:9080/api/rounds";
    const string valid="{\"server_time\":1795737600,\"servers\":[{\"ip\":\"192.0.2.1\",\"port\":27015,\"updated_at\":1795737600,\"round_time_left\":23}]}";
+   foreach(string mode in new[]{"常规模式","5K","scp_plus+","未来模式"}){
+    string body=valid.Replace("\"round_time_left\":23", "\"round_time_left\":23,\"mode_name\":\""+mode+"\"");
+    var parsed=new RoundFeedSource((url,viaRelay)=>body).Read(primary,relay,DateTime.UtcNow);
+    var snapshot=new RoundSnapshot{Data=parsed.Servers[0],Stamp=System.Diagnostics.Stopwatch.GetTimestamp()};
+    Check(snapshot.ModeName==mode,"mode_name preserves API value: "+mode);
+    snapshot.BaseAge=91;Check(snapshot.ModeName=="数据过期","expired mode is not presented as current");
+   }
+   Check(new RoundSnapshot{Data=Json.Read<ApiServer>("{}"),Stamp=System.Diagnostics.Stopwatch.GetTimestamp()}.ModeName=="未知","legacy API without mode_name remains unknown");
+   Check(new RoundSnapshot{Data=Json.Read<ApiServer>("{\"mode_name\":null}"),Stamp=System.Diagnostics.Stopwatch.GetTimestamp()}.ModeName=="未知","null mode_name remains unknown");
    var now=new DateTime(2026,11,27,0,0,0,DateTimeKind.Utc);
    var calls=new System.Collections.Generic.List<string>();bool primaryOnline=false,relayOnline=true;string primaryBody=valid;
    var source=new RoundFeedSource((url,viaRelay)=>{
@@ -127,8 +136,8 @@ namespace RxToolbox {
    Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NvidiaApi.DrsApplication))==20492&&System.Runtime.InteropServices.Marshal.SizeOf(typeof(NvidiaApi.DrsProfile))==4116,"NVAPI application v4 and profile ABI match NVIDIA headers");
    var api=new FakeNvidia();api.Values[NvidiaFilters.SettingIds[0]]=new NvidiaSettingBackup{Id=NvidiaFilters.SettingIds[0],Value=7,UserValue=true};
    NvidiaFilterBackup snapshot=null;NvidiaFilters.StageApply(api,"game.exe",b=>{snapshot=b;api.Calls.Add("backup");});
-   Check(api.Calls[0]=="backup"&&api.Saves==1&&snapshot.Settings[0].Value==7&&snapshot.Settings[0].UserValue,"original user override backed up before any driver writes");
-   Check(NvidiaFilters.SettingIds.All(id=>api.Values[id].Value==1),"all three permissions staged and saved together");
+   Check(api.Calls[0]=="backup"&&api.Saves==1&&snapshot.Version==2&&snapshot.Settings.Single().Id==NvidiaFilters.AllowlistedId,"allowlist value backed up before any driver writes");
+   Check(api.Values.Count==2&&api.Values[NvidiaFilters.AllowlistedId].Value==1&&api.Values[NvidiaFilters.SettingIds[0]].Value==7,"apply changes only the allowlist setting");
    NvidiaFilters.StageRestore(api,snapshot);Check(api.Values.Count==1&&api.Values[NvidiaFilters.SettingIds[0]].Value==7&&api.Saves==2,"restore preserves custom value and removes overrides for inherited defaults");
    api=new FakeNvidia{Name="Half-Life 2"};Reject(()=>NvidiaFilters.StageApply(api,"game.exe",b=>{}),"shared other-game driver profile cannot be modified");Check(api.Calls.Count==0,"rejected shared profile produces no mutations");
    api=new FakeNvidia();Reject(()=>NvidiaFilters.StageApply(api,"game.exe",b=>{throw new IOException("disk full");}),"backup persistence failure aborts configuration");Check(api.Calls.Count==0,"failed backup prevents application changes and driver save");
@@ -142,7 +151,11 @@ namespace RxToolbox {
    api=new FakeNvidia{Mapped=false};NvidiaFilters.StageApply(api,originalPath,b=>snapshot=b);api.Registered="e:/other/garrysmod/gmod_win64.exe";api.Calls.Clear();Reject(()=>NvidiaFilters.StageRestore(api,snapshot),"same executable name in another folder still blocks restoration");Check(api.Calls.Count==0,"different full path cannot trigger any restore mutations");
    api.Registered=driverPath;api.ApplicationProfile=new IntPtr(2);Reject(()=>NvidiaFilters.StageRestore(api,snapshot),"changed driver profile still blocks restoration despite matching normalized path");Check(api.Calls.Count==0,"changed profile cannot trigger any restore mutations");
    api=new FakeNvidia{FailSave=true};snapshot=null;Reject(()=>NvidiaFilters.StageApply(api,"game.exe",b=>snapshot=b),"driver save failure is surfaced");Check(snapshot!=null&&!snapshot.Applied&&api.Saves==0,"save failure retains the original recovery snapshot");
-   api=new FakeNvidia();NvidiaFilters.StageApply(api,"game.exe",b=>snapshot=b);api.Values[NvidiaFilters.SettingIds[2]].Value=9;api.Calls.Clear();Reject(()=>NvidiaFilters.StageRestore(api,snapshot),"restore refuses later edits by another tool");Check(api.Calls.Count==0,"conflict detection completes before restore mutations");
+   api=new FakeNvidia();NvidiaFilters.StageApply(api,"game.exe",b=>snapshot=b);api.Values[NvidiaFilters.AllowlistedId].Value=9;api.Calls.Clear();Reject(()=>NvidiaFilters.StageRestore(api,snapshot),"restore refuses later edits by another tool");Check(api.Calls.Count==0,"conflict detection completes before restore mutations");
+   var legacy=new NvidiaFilterBackup{Version=1,Profile=NvidiaFilters.OwnProfile,Executable="game.exe"};
+   api=new FakeNvidia();
+   foreach(uint id in NvidiaFilters.SettingIds){legacy.Settings.Add(new NvidiaSettingBackup{Id=id});api.Values[id]=new NvidiaSettingBackup{Id=id,Value=1,UserValue=true};}
+   NvidiaFilters.StageRestore(api,legacy);Check(api.Values.Count==0,"legacy backup still removes all three overrides");
    var invalid=Json.Read<NvidiaFilterBackup>(Json.Write(snapshot));invalid.Settings[0].Id=123;Reject(()=>NvidiaFilters.ValidateBackup(invalid),"backup cannot target arbitrary driver settings");
    invalid=Json.Read<NvidiaFilterBackup>(Json.Write(snapshot));invalid.Settings[0]=null;Reject(()=>NvidiaFilters.ValidateBackup(invalid),"null backup entries are rejected");Reject(()=>NvidiaFilters.ResultPath("../../other"),"helper result token cannot escape the settings directory");
    string fixture=Path.Combine(Path.GetTempPath(),"rx-nvidia-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(fixture);
@@ -333,7 +346,16 @@ namespace RxToolbox {
     field.Value=999;Check(field.Value==300,"numeric upper limit enforced");
    }
    using(var field=new NumberField(1,.25m,4,.05m)){var text=field.Controls.OfType<System.Windows.Forms.TextBox>().Single();text.Text=1.235m.ToString(System.Globalization.CultureInfo.CurrentCulture);field.Commit();Check(field.Value==1.24m,"fractional scale rounds to two decimal places");}
-   var appearance=new TimerAppearance{Width=-1,Height=9000,Opacity=0,Parts=null};appearance.Validate();Check(appearance.Width==240&&appearance.Height==600&&appearance.Opacity==0&&appearance.Parts.Length==4,"timer layout validates sizes and restores missing components");
+   var appearance=new TimerAppearance{Width=-1,Height=9000,Opacity=0,Parts=null};appearance.Validate();Check(appearance.Width==240&&appearance.Height==600&&appearance.Opacity==0&&appearance.Parts.Length==5,"timer layout validates sizes and restores missing components");
+   var legacyTimer=new TimerAppearance();legacyTimer.Parts=legacyTimer.Parts.Where(p=>p.Id!="mode").ToArray();legacyTimer.Parts[0].X=25;legacyTimer.Validate();
+   Check(legacyTimer.Parts.Length==5&&legacyTimer.Parts.Single(p=>p.Id=="mode").Visible&&legacyTimer.Parts[0].X==25,"legacy timer gains a visible mode component and preserves its custom layout");
+   var compactTimer=new TimerAppearance{Height=128};compactTimer.Parts.Single(p=>p.Id=="phase").Y=39;var savedMode=compactTimer.Parts.Single(p=>p.Id=="mode");savedMode.Y=31;compactTimer.Validate();
+   Check(savedMode.Y==8&&savedMode.Bounds.Bottom<compactTimer.Parts.Single(p=>p.Id=="phase").Y,"previous mode position migrates above the saved compact phase layout");
+   savedMode.Y=5;compactTimer.Validate();Check(savedMode.Y==5,"custom mode position remains unchanged");
+   var modeServer=new ServerEntry{Round=new RoundSnapshot{Data=new ApiServer{mode_name="5K"},Stamp=System.Diagnostics.Stopwatch.GetTimestamp()}};
+   Check(TimerContent.From(modeServer,0).Text("mode")=="模式：5K","floating timer displays the selected server mode verbatim");
+   modeServer.Round.BaseAge=91;Check(TimerContent.From(modeServer,0).Mode=="模式：数据过期","floating timer does not present expired mode as current");
+   Check(TimerContent.From(null,0).Mode=="模式：未知","floating timer handles a missing server mode");
    appearance=new TimerAppearance();var draft=appearance.Clone();draft.Parts[1].X=48;Check(appearance.Parts[1].X==14,"timer editor draft does not mutate saved layout");
    draft.Parts[1].X=9999;draft.Parts[1].Y=-20;draft.Parts[1].FontSize=float.NaN;draft.Validate();Check(draft.Parts[1].X+draft.Parts[1].Width<=draft.Width&&draft.Parts[1].Y==0&&draft.Parts[1].FontSize==12,"timer components stay within canvas and reject invalid font size");
    appearance=new TimerAppearance{Background=System.Drawing.Color.Black.ToArgb(),Accent=System.Drawing.Color.White.ToArgb(),PhaseColor=false};

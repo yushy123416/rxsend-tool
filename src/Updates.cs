@@ -83,15 +83,15 @@ namespace RxToolbox {
   internal Func<UpdateManifest,bool,DialogResult> ConfirmUpdate;
   public SettingsModule(ToolContext c):base(c){
    Header("设置与更新","");
-   var card=new CardPanel{Location=new System.Drawing.Point(0,124),Size=new System.Drawing.Size(936,172)};Page.Controls.Add(card);
-   Ui.Label(card,"RXSend Tool",24,20,500,34,Ui.Heading);Ui.Label(card,"启动后自动检查，先看更新公告，由你决定是否更新。",24,65,700,30,Ui.Small,Ui.Muted);
+   var card=new CardPanel{Location=new System.Drawing.Point(0,124),Size=new System.Drawing.Size(936,130)};Page.Controls.Add(card);
+   Ui.Label(card,"RXSend Tool",24,20,500,34,Ui.Heading);
    ConfirmUpdate=(manifest,ready)=>{using(var dialog=new UpdateAnnouncementDialog(manifest,ready))return dialog.ShowDialog(C.Window);};
    ApplyUpdate=(file,manifest)=>{C.Save();Updates.Install(file,manifest);C.Window.ExitForUpdate();};
    check=Ui.Button(card,"检查更新",752,26,160,async delegate{if(pending!=null)await ShowUpdateAnnouncement();else await CheckForUpdates();},true);
-   updateStatus=Ui.Label(card,"",24,107,888,44,Ui.Small,Ui.Muted);
-   var license=new CardPanel{Location=new System.Drawing.Point(0,316),Size=new System.Drawing.Size(936,96)};Page.Controls.Add(license);
+   updateStatus=Ui.Label(card,"",24,65,888,44,Ui.Small,Ui.Muted);
+   var license=new CardPanel{Location=new System.Drawing.Point(0,274),Size=new System.Drawing.Size(936,96)};Page.Controls.Add(license);
    Ui.Label(license,"GNU GPL v3.0",24,16,500,30,Ui.Heading);Ui.Button(license,"查看许可证",752,29,160,License);
-   var fullscreen=new CardPanel{Location=new System.Drawing.Point(0,432),Size=new System.Drawing.Size(936,238)};Page.Controls.Add(fullscreen);
+   var fullscreen=new CardPanel{Location=new System.Drawing.Point(0,390),Size=new System.Drawing.Size(936,238)};Page.Controls.Add(fullscreen);
    Ui.Label(fullscreen,"实验性全屏模式",24,16,560,34,Ui.Heading);
    Ui.Label(fullscreen,"让 64 位 GMod 全屏显示准星和回合计时；启用后重启工具自动恢复。",24,60,880,28,Ui.Small,Ui.Muted);
    Ui.Label(fullscreen,"可能引起卡顿、崩溃或与其他游戏覆盖层冲突。开启前请阅读并确认。",24,91,880,28,Ui.Small,Ui.Muted);

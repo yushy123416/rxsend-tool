@@ -1,9 +1,9 @@
 {
-  "version": "1.0.5",
-  "url": "https://gitee.com/ysyyyy/rxsend-tool/raw/main/updates/v1.0.5/RXSendTool.exe",
-  "sha256": "d6a3354726e6c45bbb7e483a0ae0235bb2ed57839f14e68b24715c6c8009db6e",
+  "version": "1.0.6",
+  "url": "https://gitee.com/ysyyyy/rxsend-tool/raw/main/updates/v1.0.6/RXSendTool.exe",
+  "sha256": "2b50795e40ee99823923f0d4bd92f74df32e790171b98922f5d2090d0d689407",
   "mirrors": [
-    "https://github.com/yushy123416/rxsend-tool/releases/download/v1.0.5/RXSendTool.exe"
+    "https://github.com/yushy123416/rxsend-tool/releases/download/v1.0.6/RXSendTool.exe"
   ],
-  "notes": "- 新增服务器重启提醒，在“自动进服”页默认开启。服务器剩余 **0 回合**、倒计时进入**最后 1 分钟**时，每台服务器每次重启提醒一次。\n- 重启提醒会发送 Windows 通知。\n- 新增①服（附属）、娘娘测试服（附属）和大肥鱼测试服，内置服务器增至 13 台。\n- 优化侧栏页面的上下切换和窗口缩放。更新回合计时及服务器信息页的列表滚动条，自动进服列表会随服务器数量增加行数。"
+  "notes": "- 回合计时卡片、服务器列表和服务器信息页新增对局类型。\n- 悬浮计时窗新增“回合模式”组件，默认位于右侧回合阶段上方，支持独立调整位置、字号和显隐；旧布局自动补充新组件，保留其他组件设置。\n- 修复仅回合模式变化时，悬浮计时窗可能未及时刷新的问题。\n- NVIDIA 滤镜页新增实验性“保护 GMod 会话”和“还原 Overlay”，支持原文件备份、保护更新和还原，目前仅适配已核对的 NVIDIA App 11.0.9 Overlay 文件。\n- 修复了启动gmod及nv滤镜后运行涉及硬件加速的软件会导致gmod失去nv滤镜的问题\n- NVIDIA 驱动兼容配置调整为仅修改 Ansel 白名单许可，并保留旧版备份还原支持。"
 }
