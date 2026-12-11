@@ -8,6 +8,8 @@ namespace RxToolbox {
  internal static class NvidiaOverlayProtection {
   internal const string BundleName="main.61a92495293d6c3d.js";
   internal const string OriginalHash="e337b0db37fef702124c2ab2913d46157c249f7b58b7ca00ffc3d48f3adb5250";
+  const string Pre9PatchHash="9d185ccac5c17f7e41d854007582447e876ef5989cc7e3546630314cc884b243";
+  const string Pre8PatchHash="62a4928ebd94aa8925ad6dd657b7ac9db4ad0613039ab3d27e6b5d589cb01c56";
   const string Pre7PatchHash="aba869be8f7de40586da973cb1be2bd7f7ded8f80074bf07d1326764bab561f3";
   const string Pre6PatchHash="839a919b32eb00a8dcf7f93a7e86f37e3821153abd9aa97e7f2a63c160cf1f31";
   const string Pre5PatchHash="bc01ff0602d391813f930149d77cc0705a49d3b9bbc2d37653a9d269faf55eda";
@@ -113,12 +115,21 @@ namespace RxToolbox {
     "if(this.openWithInput){if(!this.igoConfig.GFNCefClient&&!this.inDesktopMode&&performance.now()-this.rxInteractiveOpenAt<1e3){this.logger.info(\"Preserving OSC opened during game entry\"),this.rxScheduleDisplayReopen(!0);return}if(!(this.dialog.openDialogs.length>0))return this.logger.info(\"Interactive ui is up during FS transition, closing it\")");
    // Chromium's painting flag can outlive the native surface used to open the new panel.
    js=ReplaceOnce(js,"this.paintingAllowed=!0),this.transitioning=!1)}windowEvent(fe)",
-    "this.paintingAllowed=!0),this.transitioning=!1,this.rxRefreshGmodPainting())}rxRefreshGmodPainting(){const app=this.appInFocus,path=app?.DRSAppName;if(this.igoConfig.GFNCefClient||!this.openWithInput||this.inDesktopMode||typeof path!==\"string\")return;const normalized=path.toLowerCase().replace(/\\\\/g,\"/\");if(!/(?:^|\\/)gmod(?:_win64)?\\.exe$/.test(normalized)&&!/(?:^|\\/)garrysmod\\/(?:[^/]+\\/)*hl2\\.exe$/.test(normalized))return;requestAnimationFrame(()=>{if(this.appInFocus!==app||!this.openWithInput||this.inDesktopMode||this.transitioning)return;this.logger.info(\"Refreshing native painting for GMod Overlay\"),this.bridgeService.executeCommand(Q.T.Share.Osc.SetPainting,{enablePainting:!0}).subscribe(),this.triggerForcedDisplayRectUpdate()})}windowEvent(fe)");
+    "this.paintingAllowed=!0),this.transitioning=!1,this.rxRefreshGmodPainting())}rxGmodAppInFocus(){const app=this.appInFocus,path=app?.DRSAppName;if(this.igoConfig.GFNCefClient||typeof path!==\"string\")return;const normalized=path.toLowerCase().replace(/\\\\/g,\"/\");if(/(?:^|\\/)gmod(?:_win64)?\\.exe$/.test(normalized)||/(?:^|\\/)garrysmod\\/(?:[^/]+\\/)*hl2\\.exe$/.test(normalized))return app}rxRefreshGmodPainting(){const app=this.rxGmodAppInFocus();if(!app||!this.openWithInput||this.inDesktopMode)return;requestAnimationFrame(()=>{if(this.appInFocus!==app||!this.openWithInput||this.inDesktopMode||this.transitioning)return;this.logger.info(\"Refreshing native painting for GMod Overlay\"),this.bridgeService.executeCommand(Q.T.Share.Osc.SetPainting,{enablePainting:!0}).subscribe(),this.triggerForcedDisplayRectUpdate()})}windowEvent(fe)");
+   // An open sent while the previous desktop surface is active can miss game input redirection.
+   js=ReplaceOnce(js,"this.currentDisplayMode=fe,this.inDesktopMode=!fe.fullscreen,this.inDesktopMode&&(fe.hdrMode=!1)",
+    "const rxGame=this.inDesktopMode===!0&&fe.fullscreen&&this.openWithInput&&this.rxGmodAppInFocus();this.currentDisplayMode=fe,this.inDesktopMode=!fe.fullscreen,rxGame&&this.rxScheduleDisplayReopen(!0,rxGame),this.inDesktopMode&&(fe.hdrMode=!1)");
    const string transition="this.doCloseWindow(),setTimeout(()=>{this.logger.info(\"Reopening OSC after state change\"),this.doOpenWindow(this.openWithInput).subscribe(()=>{this.inDesktopMode&&this.ngZone.run(()=>{this.logger.info(\"Refreshing ui on switching to DT mode\")})}),this.currentDesktopMode$.next(this.inDesktopMode?\"desktop\":\"fullscreen\")},1e3)";
    js=ReplaceOnce(js,transition,
     "this.igoConfig.GFNCefClient?("+transition+"):this.rxScheduleDisplayReopen()");
    js=ReplaceOnce(js,"transitionDisplayFullscreen(){if(!(this.openNoInput<=0)||this.openWithInput)",
-    "rxCancelDisplayReopen(){if(void 0===this.rxDisplayReopenTimer)return;clearTimeout(this.rxDisplayReopenTimer),this.rxDisplayReopenTimer=void 0,this.currentDesktopMode$.next(this.inDesktopMode?\"desktop\":\"fullscreen\")}rxScheduleDisplayReopen(keepInteractive=!1){void 0===this.rxDisplayReopenTimer?keepInteractive||this.doCloseWindow():clearTimeout(this.rxDisplayReopenTimer),this.rxDisplayReopenTimer=setTimeout(()=>{this.rxDisplayReopenTimer=void 0,this.currentDesktopMode$.next(this.inDesktopMode?\"desktop\":\"fullscreen\");if(this.transitioning||keepInteractive&&(!this.openWithInput||this.inDesktopMode)||!this.openWithInput&&!this.isInteractivePersistentModeOpen&&this.openNoInput<=0)return;this.logger.info(\"Reopening OSC after display settles\"),this.doOpenWindow(this.openWithInput||this.isInteractivePersistentModeOpen).subscribe(()=>{this.inDesktopMode&&this.ngZone.run(()=>{this.logger.info(\"Refreshing ui on switching to DT mode\")})})},1e3)}transitionDisplayFullscreen(){if(!(this.openNoInput<=0)||this.openWithInput)");
+    "rxCancelDisplayReopen(){if(void 0===this.rxDisplayReopenTimer)return;clearTimeout(this.rxDisplayReopenTimer),this.rxDisplayReopenTimer=void 0,this.currentDesktopMode$.next(this.inDesktopMode?\"desktop\":\"fullscreen\")}rxScheduleDisplayReopen(keepInteractive=!1,game){void 0===this.rxDisplayReopenTimer?keepInteractive||this.doCloseWindow():clearTimeout(this.rxDisplayReopenTimer),this.rxDisplayReopenTimer=setTimeout(()=>{this.rxDisplayReopenTimer=void 0,this.currentDesktopMode$.next(this.inDesktopMode?\"desktop\":\"fullscreen\");if(this.transitioning||keepInteractive&&(!this.openWithInput||this.inDesktopMode)||game&&game!==this.appInFocus||!this.openWithInput&&!this.isInteractivePersistentModeOpen&&this.openNoInput<=0)return;this.logger.info(\"Reopening OSC after display settles\"),this.doOpenWindow(this.openWithInput||this.isInteractivePersistentModeOpen).subscribe(()=>{this.inDesktopMode&&this.ngZone.run(()=>{this.logger.info(\"Refreshing ui on switching to DT mode\")}),game&&this.rxRefreshGmodPainting()})},1e3)}transitionDisplayFullscreen(){if(!(this.openNoInput<=0)||this.openWithInput)");
+   // Keep this candidate on the installed pre9 behavior; close an idle GMod surface immediately.
+   js=ReplaceOnce(js,"closeOSC(fe){if(this.logger.info(\"closeOSC\"),this.openWithInput&&!this.transitioning){",
+    "closeOSC(fe){const rxFastClose=!!this.rxGmodAppInFocus();if(this.logger.info(\"closeOSC\"),this.openWithInput&&!this.transitioning){if(rxFastClose)this.rxCancelDisplayReopen();");
+   const string delayedClose="(this.logger.info(\"Close OSC\"),this.doOpenWindow(!1,!0).subscribe(),setTimeout(()=>{0===this.openNoInput&&!this.openWithInput&&this.doCloseWindow(fe)},1e3))";
+   js=ReplaceOnce(js,delayedClose,
+    "(this.logger.info(\"Close OSC\"),rxFastClose?(this.logger.info(\"RXNV pre11 immediate GMod native close\"),this.doCloseWindow(fe)):(this.doOpenWindow(!1,!0).subscribe(),setTimeout(()=>{0===this.openNoInput&&!this.openWithInput&&this.doCloseWindow(fe)},1e3)))");
    return Utf8.GetBytes(js);
   }
 
@@ -143,7 +154,7 @@ namespace RxToolbox {
   }
   static bool IsPreviousPatch(byte[] original,byte[] current){
    var hash=Hash(current);
-   return Hash(original)==OriginalHash&&(hash==PreviousPatchHash||hash==Pre2PatchHash||hash==Pre3PatchHash||hash==Pre4PatchHash||hash==Pre5PatchHash||hash==Pre6PatchHash||hash==Pre7PatchHash);
+    return Hash(original)==OriginalHash&&(hash==PreviousPatchHash||hash==Pre2PatchHash||hash==Pre3PatchHash||hash==Pre4PatchHash||hash==Pre5PatchHash||hash==Pre6PatchHash||hash==Pre7PatchHash||hash==Pre8PatchHash||hash==Pre9PatchHash);
   }
   internal static string Change(bool restore){
    return ChangeBundle(BundlePath(),restore);
