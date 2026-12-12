@@ -28,15 +28,15 @@ namespace RxToolbox {
    if(disposed)return;if(server==null)throw new ArgumentNullException("server");SteamConnect.BuildUri(server.Host,server.Port);Selected=server;
    if(!snapshots.ContainsKey(server.Key))snapshots.Add(server.Key,new ServerDetailsSnapshot());
   }
-  internal async Task PollAsync(){
-   if(disposed||Busy||Selected==null||NextRefreshSeconds>0)return;
+  internal async Task PollAsync(bool force=false){
+   if(disposed||Busy||Selected==null||(!force&&NextRefreshSeconds>0))return;
    Busy=true;var server=Selected;var snapshot=Snapshot;snapshot.AttemptedAt=now();Notify();
    try{
     var result=await Task.Run(()=>{
      var data=new ServerDetailsSnapshot();
-     try{data.Info=queryInfo(server.Host,server.Port);if(data.Info==null)throw new InvalidDataException();data.InfoAt=now();}catch(Exception){data.InfoError="基本信息查询失败，30 秒后重试";}
+     try{data.Info=queryInfo(server.Host,server.Port);if(data.Info==null)throw new InvalidDataException();data.InfoAt=now();}catch(Exception ex){Log.Limited("服务器详情 "+server.Key,ex);data.InfoError="基本信息查询失败，可点击查询重试";}
      if(disposed)return data;
-     try{data.Players=queryPlayers(server.Host,server.Port);if(data.Players==null)throw new InvalidDataException();data.PlayersAt=now();}catch(Exception){data.PlayersError="玩家列表查询失败或未开放，30 秒后重试";}
+     try{data.Players=queryPlayers(server.Host,server.Port);if(data.Players==null)throw new InvalidDataException();data.PlayersAt=now();}catch(Exception ex){Log.Limited("玩家列表 "+server.Key,ex);data.PlayersError="玩家列表查询失败或未开放，可点击查询重试";}
      return data;
     });
     if(disposed)return;

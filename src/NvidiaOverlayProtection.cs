@@ -133,6 +133,7 @@ namespace RxToolbox {
    return Utf8.GetBytes(js);
   }
 
+  internal static bool HasBackup {get{return File.Exists(BundlePath()+BackupSuffix);}}
   internal enum PatchState { Unavailable, Supported, Installed, UpgradeAvailable }
   internal static PatchState Status(){
    string path=BundlePath();

@@ -24,6 +24,7 @@ namespace RxToolbox {
    return remaining>0&&remaining<=LeadSeconds&&!IsExchangeServer(server)&&reminded.Add(server);
   }
 
+  internal static bool IsDue(ServerEntry server){var round=server.Round;return !IsExchangeServer(server)&&round!=null&&!round.Stale&&round.Data.rounds_left==0&&round.Remaining(0)>0&&round.Remaining(0)<=LeadSeconds;}
   static bool IsExchangeServer(ServerEntry server){
    return string.Equals(server.ShortName.Trim(),"兑换服",StringComparison.Ordinal);
   }

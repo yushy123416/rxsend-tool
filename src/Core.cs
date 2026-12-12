@@ -22,6 +22,9 @@ using System.Windows.Forms;
 namespace RxToolbox {
  internal static class Program {
   [STAThread] public static void Main(string[] args) {
+   DependencyLoader.Install();
+   if (args.Length > 0 && args[0] == "--diagnostic-dump") { Environment.ExitCode=Diagnostics.DumpHelper(args); return; }
+   Diagnostics.Install();
    if (args.Length > 0 && args[0] == "--apply-update") { Updates.Apply(args); return; }
    if (args.Length > 0 && args[0] == "--nvidia-filters") { try { NvidiaFilters.RunHelper(args); } catch(Exception e) { Log.Write(e); Environment.ExitCode=1; } return; }
    System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)0;
@@ -29,14 +32,11 @@ namespace RxToolbox {
    using (var mutex = new Mutex(false, SingleInstance.MutexName)) {
     bool owns=SingleInstance.TryAcquire(mutex);
     if (!owns) { using(var dialog=new DuplicateInstanceDialog(mutex))owns=dialog.ShowDialog()==DialogResult.OK;if(!owns)return; }
-    Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Log.Write(e.Exception); MessageBox.Show(Privacy.Redact(e.Exception.Message), "操作未完成"); };
-    try { using (var app = new MainWindow()) Application.Run(app); } catch(Exception e) { Log.Write(e); MessageBox.Show(Privacy.Redact(e.Message),"无法启动 RX Toolbox"); }
-    finally{mutex.ReleaseMutex();}
+    Log.Start();
+    try { using (var app = new MainWindow()) { Diagnostics.WatchUi(); Application.Run(app); } } catch(Exception e) { Log.Write(e); MessageBox.Show(Privacy.Redact(e.Message),"无法启动 RX Toolbox"); }
+    finally{Diagnostics.Stop();mutex.ReleaseMutex();}
    }
   }
- }
- internal static class Log {
-  public static void Write(Exception e) { try { Directory.CreateDirectory(Settings.Folder); string p=Path.Combine(Settings.Folder,"errors.log"); if(File.Exists(p) && new FileInfo(p).Length>256000) File.Delete(p); File.AppendAllText(p,DateTime.UtcNow.ToString("o")+" "+Privacy.Redact(e.ToString())+Environment.NewLine); } catch {} }
  }
  public sealed class Settings {
   public static string DefaultApi {get{return EndpointCatalog.Api;}}
@@ -62,9 +62,14 @@ namespace RxToolbox {
    return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(validate(value).AbsoluteUri),null,DataProtectionScope.CurrentUser));
   }
   public string TimerServer="";
+  public int NvidiaVibranceShortcut=0;
+  public string Theme="system";
   public bool ExperimentalFullscreen=false;public int FullscreenConsentVersion=0;
   public bool TimerVisible=false, CrosshairVisible=false, CloseToTray=true, AutoCheck=false;
-  public bool RestartReminderEnabled=true;
+  public bool RestartReminderEnabled=false, RestartReminderFollowedOnly=false, TimerLocked=false, TrayHintShown=false;
+  public List<string> RestartReminderServers=new List<string>();
+  public string CrosshairHotkey="Ctrl+Alt+F8", TimerHotkey="Ctrl+Alt+F9";
+  public bool AutoJoinNoVip=false;
   public int TimerX=32, TimerY=80, OffsetSeconds=0, CrosshairX=0, CrosshairY=0;
   public float CrosshairScale=2;
   public int CrosshairDisplayVersion=1;

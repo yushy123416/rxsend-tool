@@ -14,6 +14,12 @@ namespace RxToolbox {
   protected override void OnLeave(EventArgs e){base.OnLeave(e);Invalidate();}
  }
  internal sealed class InputField : FieldSurface {
+  [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+  static extern IntPtr SendMessage(IntPtr window,int message,IntPtr parameter,string text);
+  internal static void SetPlaceholder(TextBox input,string text){
+   input.HandleCreated+=delegate{SendMessage(input.Handle,0x1501,new IntPtr(1),text);};
+   if(input.IsHandleCreated)SendMessage(input.Handle,0x1501,new IntPtr(1),text);
+  }
   public readonly TextBox Input;
   public InputField(){TabStop=false;Input=new TextBox{BorderStyle=BorderStyle.None,BackColor=Ui.Card,ForeColor=Ui.Text,Font=Font};Controls.Add(Input);Input.GotFocus+=delegate{Invalidate();};Input.LostFocus+=delegate{Invalidate();};}
   protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(Input!=null){int pad=(int)(12*Factor);Input.SetBounds(pad,Math.Max(3,(Height-Input.PreferredHeight)/2),Math.Max(1,Width-pad*2),Input.PreferredHeight);}}
@@ -86,7 +92,7 @@ namespace RxToolbox {
    g.SmoothingMode=SmoothingMode.AntiAlias;var box=new RectangleF(s,(Height-17*s)/2,17*s,17*s);
    using(var path=Ui.Round(box,4*s))using(var brush=new SolidBrush(Checked?Ui.Accent:Ui.Card))using(var pen=new Pen(Checked?Ui.Accent:Ui.Border,1.2f*s)){g.FillPath(brush,path);g.DrawPath(pen,path);}
    if(Checked)using(var pen=new Pen(Color.White,1.8f*s))g.DrawLines(pen,new[]{new PointF(box.X+4*s,box.Y+8*s),new PointF(box.X+7*s,box.Y+11*s),new PointF(box.X+13*s,box.Y+5*s)});
-   using(var brush=new SolidBrush(Enabled?Ui.Text:Ui.Muted))using(var format=new StringFormat{LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap})g.DrawString(Text,Font,brush,new RectangleF(28*s,0,Math.Max(1,Width-28*s),Height),format);
+   Ui.PaintText(g,Text,Font,new Rectangle((int)(28*s),0,Math.Max(1,Width-(int)(28*s)),Height),Enabled?Ui.Text:Ui.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(1,1,Width-2,Height-2));
   }
  }

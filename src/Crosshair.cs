@@ -9,7 +9,7 @@ using System.Numerics;
 using System.Text.RegularExpressions;
 
 namespace RxToolbox {
- public sealed class CrosshairPreset {public string Name;public CrosshairProfile Profile; public override string ToString(){return Name;} }
+ public sealed class CrosshairPreset {public string Name;public CrosshairProfile Profile;public float? Scale;public int? X,Y; public override string ToString(){return Name;} }
  public sealed class CrosshairProfile {
   public string Name="薄荷十字", Source="自定义", Code="", Shape="cross";
   public int Red=77,Green=239,Blue=189,Alpha=255,OutlineRed=0,OutlineGreen=0,OutlineBlue=0,OutlineAlpha=200,ReferenceHeight=0;

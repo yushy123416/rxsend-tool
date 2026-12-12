@@ -1,4 +1,4 @@
-param([string]$Version='1.0.3',[string]$Repository='yushy123416/rxsend-tool',[string]$GiteeRepository='ysyyyy/rxsend-tool')
+﻿param([string]$Version='1.1.0',[string]$Repository='yushy123416/rxsend-tool',[string]$GiteeRepository='ysyyyy/rxsend-tool')
 $ErrorActionPreference='Stop'
 $readme=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Raw -Encoding UTF8
 function Get-ReadmeSection([string]$heading){

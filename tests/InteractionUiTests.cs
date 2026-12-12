@@ -1,0 +1,78 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+namespace RxToolbox {
+ internal static class InteractionUiTests {
+  const BindingFlags Flags=BindingFlags.NonPublic|BindingFlags.Instance;static int count;
+  [DllImport("user32.dll",EntryPoint="GetWindowLong")]static extern int GetStyle(IntPtr hwnd,int index);
+  static T Field<T>(object target,string name){return (T)target.GetType().GetField(name,Flags).GetValue(target);}
+  static void Call(object target,string name,params object[] args){target.GetType().GetMethod(name,Flags).Invoke(target,args);}
+  static void Check(bool ok,string text){if(!ok)throw new Exception(text);count++;Console.WriteLine("PASS "+text);}
+  static IEnumerable<Control> All(Control parent){foreach(Control child in parent.Controls){yield return child;foreach(var nested in All(child))yield return nested;}}
+  static void Page(MainWindow form,int index,string file){Call(form,"SelectModule",index);var timer=Stopwatch.StartNew();while(timer.ElapsedMilliseconds<180){Application.DoEvents();System.Threading.Thread.Sleep(5);}using(var image=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save("build/ux-review/"+file,ImageFormat.Png);}}
+  static void DialogStep<T>(Action trigger,Action<T> inspect) where T:Form {
+   bool found=false;Exception failure=null;using(var timer=new System.Windows.Forms.Timer{Interval=20}){timer.Tick+=delegate{var dialog=Application.OpenForms.OfType<T>().FirstOrDefault();if(dialog==null)return;timer.Stop();found=true;try{inspect(dialog);}catch(Exception ex){failure=ex;dialog.Close();}};timer.Start();trigger();}if(failure!=null)throw failure;Check(found,"expected modal opened through its visible button");
+  }
+  static void ReminderFlow(MainWindow form,ToolContext context,IToolModule module){
+   var button=Field<FlatButton>(module,"reminderButton");context.Settings.RestartReminderEnabled=false;context.Settings.RestartReminderFollowedOnly=true;context.Settings.RestartReminderServers=new List<string>();module.Tick();
+   DialogStep<RestartWatchDialog>(()=>button.PerformClick(),dialog=>{var list=All(dialog).OfType<CheckedListBox>().Single();var confirm=All(dialog).OfType<FlatButton>().Single(b=>b.Text=="确定并开始监听");Check(!confirm.Enabled&&!list.Items.Cast<ServerEntry>().Any(server=>server.ShortName=="兑换服"),"reminder selection requires a server and excludes the exchange server");All(dialog).OfType<FlatButton>().Single(b=>b.Text=="全选").PerformClick();Check(list.CheckedItems.Count==list.Items.Count&&confirm.Enabled&&!context.Settings.RestartReminderEnabled,"select all prepares every eligible server without starting before confirmation");All(dialog).OfType<FlatButton>().Single(b=>b.Text=="取消").PerformClick();});Check(!context.Settings.RestartReminderEnabled&&context.Settings.RestartReminderServers.Count==0,"cancelling reminder selection does not start monitoring or save a draft");
+   DialogStep<RestartWatchDialog>(()=>button.PerformClick(),dialog=>{var list=All(dialog).OfType<CheckedListBox>().Single();list.SetItemChecked(0,true);using(var image=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save("build/ux-review/reminder-select.png",ImageFormat.Png);}All(dialog).OfType<FlatButton>().Single(b=>b.Text=="确定并开始监听").PerformClick();});Check(context.Settings.RestartReminderEnabled&&context.Settings.RestartReminderFollowedOnly&&context.Settings.RestartReminderServers.Count==1&&!context.AutoJoin.Running&&button.Text.Contains("监听中"),"confirmation starts monitoring only selected servers without starting auto-join");
+   DialogStep<RestartWatchDialog>(()=>button.PerformClick(),dialog=>{Check(All(dialog).OfType<CheckedListBox>().Single().CheckedItems.Count==1,"reopening reminder selection retains the watched server");All(dialog).OfType<FlatButton>().Single(b=>b.Text=="停止监听").PerformClick();});Check(!context.Settings.RestartReminderEnabled&&button.Text=="开启重启提醒","stop monitoring updates persisted state and the reminder button");
+  }
+  static void BroadcastFlow(MainWindow main,ToolContext context){
+   string folder=Path.Combine(Path.GetTempPath(),"rxsend-broadcast-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+   try{var store=new LocalBroadcastStore(Path.Combine(folder,"local.json"));using(var module=new BroadcastModule(context,store))using(var host=new Form{ClientSize=new Size(960,760),ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-24000,-24000)}){
+    host.Controls.Add(module.View);module.View.Bounds=new Rectangle(12,0,936,740);host.Show();Application.DoEvents();var add=All(module.View).OfType<FlatButton>().Single(b=>b.Text=="新增模板");
+    DialogStep<BroadcastTemplateEditor>(()=>add.PerformClick(),dialog=>{var save=All(dialog).OfType<FlatButton>().Single(b=>b.Text=="保存到本地");Check(!save.Enabled,"empty local broadcast cannot be saved");All(dialog).OfType<TextBox>().Single().Text="我的本地广播❤\r\n测试第二行";save.PerformClick();});Check(store.Items.Length==1&&All(module.View).OfType<Label>().Any(label=>label.Text=="本地模板"),"adding through the editor persists and displays a local template");
+    var edit=All(module.View).OfType<FlatButton>().Single(b=>b.Text=="编辑");DialogStep<BroadcastTemplateEditor>(()=>edit.PerformClick(),dialog=>{All(dialog).OfType<TextBox>().Single().Text="取消编辑";All(dialog).OfType<FlatButton>().Single(b=>b.Text=="取消").PerformClick();});Check(store.Items[0].Text.Contains("我的本地广播"),"cancelling the editor leaves the saved local template unchanged");
+    DialogStep<BroadcastTemplateEditor>(()=>edit.PerformClick(),dialog=>{All(dialog).OfType<TextBox>().Single().Text="编辑后的本地广播♥";All(dialog).OfType<FlatButton>().Single(b=>b.Text=="保存到本地").PerformClick();});Check(new LocalBroadcastStore(Path.Combine(folder,"local.json")).Items[0].Text=="编辑后的本地广播♥","editing from the card survives a fresh library load");
+    using(var image=new Bitmap(host.Width,host.Height)){host.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save("build/ux-review/broadcast-custom.png",ImageFormat.Png);}
+    module.ConfirmDelete=()=>false;All(module.View).OfType<FlatButton>().Single(b=>b.Text=="删除").PerformClick();Check(store.Items.Length==1,"declining deletion retains the local template");module.ConfirmDelete=()=>true;All(module.View).OfType<FlatButton>().Single(b=>b.Text=="删除").PerformClick();Check(store.Items.Length==0&&new LocalBroadcastStore(Path.Combine(folder,"local.json")).Items.Length==0,"confirmed card deletion persists to disk");
+   }}finally{Directory.Delete(folder,true);}
+  }
+  [STAThread]static int Main(){try{
+   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Directory.CreateDirectory("build/ux-review");
+   using(var form=new MainWindow()){
+    form.AutomaticServerQueriesEnabled=form.AutomaticUpdatesEnabled=form.AutomaticTemplateUpdatesEnabled=false;
+    typeof(MainWindow).GetField("nextPoll",Flags).SetValue(form,DateTime.MaxValue);
+    var context=Field<ToolContext>(form,"context");context.Settings.CrosshairVisible=context.Settings.TimerVisible=false;context.Settings.ExperimentalFullscreen=false;context.Settings.RestartReminderEnabled=false;
+    var modules=Field<List<IToolModule>>(form,"modules");var cross=(CrosshairModule)modules[2];
+    context.Settings.CrosshairScale=3;context.Settings.CrosshairX=100;context.Settings.CrosshairY=-70;context.Settings.Crosshair.Length=22;Call(cross,"RefreshSettings");
+    Field<TextBox>(cross,"code").Text="0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0";Call(cross,"Import");
+    Check(context.Settings.CrosshairX==0&&context.Settings.CrosshairY==0&&Field<NumberField>(cross,"xField").Value==0&&Field<NumberField>(cross,"yField").Value==0&&Field<NumberField>(cross,"scaleField").Value==2,"import refreshes all placement controls");
+    Call(cross,"Undo");Check(context.Settings.CrosshairScale==3&&context.Settings.CrosshairX==100&&context.Settings.CrosshairY==-70&&context.Settings.Crosshair.Length==22&&Field<NumberField>(cross,"xField").Value==100,"import undo restores profile, scale, offsets and visible fields");
+    var preset=new CrosshairPreset{Name="测试完整预设",Profile=new CrosshairProfile{Length=8},Scale=1.5f,X=-45,Y=72};context.Settings.Presets=new List<CrosshairPreset>{preset};Call(cross,"FillPresets");Call(cross,"LoadPreset");Check(context.Settings.CrosshairScale==1.5f&&Field<NumberField>(cross,"xField").Value==-45&&Field<NumberField>(cross,"yField").Value==72,"preset application restores scale and placement fields");
+    Call(cross,"DeletePreset");Check(context.Settings.Presets.Count==0,"delete removes selected preset");Call(cross,"Undo");Check(context.Settings.Presets.Count==1&&context.Settings.Presets[0]==preset,"delete undo restores exact preset and list position");
+    Call(cross,"ResetCrosshair");Check(context.Settings.CrosshairScale==2&&context.Settings.CrosshairX==0,"reset restores default placement");Call(cross,"Undo");Check(context.Settings.CrosshairScale==1.5f&&context.Settings.CrosshairX==-45,"reset undo restores prior placement");
+    form.ShowInTaskbar=false;form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-24000,-24000);form.Show();
+    Page(form,2,"crosshair.png");
+    var overlay=context.Timer;overlay.Update(context.Rounds.TimerSelected,null);overlay.SetLocked(true);Check((GetStyle(overlay.Handle,-20)&0x20)!=0,"locked overlay has native mouse transparency");overlay.SetLocked(false);Check((GetStyle(overlay.Handle,-20)&0x20)==0,"edit mode receives mouse input again");var lockButton=Field<TimerLockOverlay>(overlay,"lockButton");typeof(TimerLockOverlay).GetMethod("OnMouseDown",Flags).Invoke(lockButton,new object[]{new MouseEventArgs(MouseButtons.Left,1,13,13,0)});Check(context.Settings.TimerLocked,"floating lock icon locks timer");typeof(TimerLockOverlay).GetMethod("OnMouseDown",Flags).Invoke(lockButton,new object[]{new MouseEventArgs(MouseButtons.Left,1,13,13,0)});Check(!context.Settings.TimerLocked,"floating lock icon unlocks timer while body is transparent");lockButton.Surface.Save("build/ux-review/unlock.png",ImageFormat.Png);overlay.SetLocked(true);lockButton.Surface.Save("build/ux-review/lock.png",ImageFormat.Png);overlay.SetLocked(false);overlay.Location=new Point(-30000,-30000);overlay.ResetPosition();Check(Screen.PrimaryScreen.WorkingArea.Contains(overlay.Location)&&context.Settings.TimerX==overlay.Left,"reset overlay position restores visible persisted coordinates");
+    overlay.Show();var hoverNow=Field<Stopwatch>(overlay,"lockClock").ElapsedMilliseconds;var near=new Point(overlay.Left+10,overlay.Top+10);var away=new Point(-30000,-30000);
+    overlay.UpdateLockVisibility(near,hoverNow);Check(lockButton.Visible&&lockButton.Left>overlay.Right,"hover lock sits outside the timer and cannot cover the server selector");
+    overlay.UpdateLockVisibility(away,hoverNow+1999);Check(lockButton.Visible,"lock remains visible briefly after pointer leaves");overlay.UpdateLockVisibility(away,hoverNow+2001);Check(!lockButton.Visible,"lock automatically hides two seconds after pointer leaves");
+    overlay.SetLocked(true);overlay.UpdateLockVisibility(near,hoverNow+2002);Check(lockButton.Visible,"pointer proximity restores the lock even while the timer is click-through");overlay.Hide();Check(!lockButton.Visible,"hiding the timer also hides its lock control");overlay.SetLocked(false);
+    Check(!All(modules[0].View).OfType<FlatButton>().Any(b=>b.Text=="恢复浮窗位置"),"round page no longer exposes restore position button");
+    Page(form,3,"auto-join-header.png");var autoChecks=All(modules[3].View).OfType<FluentCheck>().ToArray();var noVip=autoChecks.Single(c=>c.Text.StartsWith("无 VIP"));var reminder=Field<FlatButton>(modules[3],"reminderButton");var heading=All(modules[3].View).OfType<Label>().Single(c=>c.Text=="目标服务器");
+    Check(noVip.Parent==heading.Parent&&Math.Abs(noVip.Top-reminder.Top)<=8*form.UiScale&&Math.Abs(noVip.Top-heading.Top)<=8*form.UiScale&&!noVip.Bounds.IntersectsWith(reminder.Bounds)&&!noVip.Bounds.IntersectsWith(heading.Bounds),"auto-join options share the target header row without overlap");
+    Check(!autoChecks.Any(c=>c.Text.StartsWith("重启提醒"))&&!All(modules[3].View).OfType<FlatButton>().Any(c=>c.Text=="选择重启提醒关注的服务器"),"restart reminders have a single button entry instead of duplicate controls");
+    ReminderFlow(form,context,modules[3]);BroadcastFlow(form,context);
+    var fullCard=All(modules[6].View).OfType<Label>().Single(c=>c.Text=="实验性全屏模式").Parent;var shortcutCard=All(modules[6].View).OfType<Label>().Single(c=>c.Text=="关闭行为与全局快捷键").Parent;
+    Check(fullCard.Top==shortcutCard.Top&&shortcutCard.Left>=fullCard.Right&&fullCard.Height==shortcutCard.Height,"shortcut settings sit alongside the fullscreen card");
+    var regularSize=form.Size;form.Size=form.MinimumSize;Page(form,3,"auto-join-small.png");Check(!noVip.Bounds.IntersectsWith(reminder.Bounds),"auto-join options remain separate at minimum window size");Page(form,6,"settings-small.png");Check(shortcutCard.Right<=shortcutCard.Parent.ClientSize.Width,"settings columns fit the minimum window width");form.Size=regularSize;
+    var selected=context.Rounds.Selected;selected.Info=new A2sInfo{Players=20,MaxPlayers=64,Map="cached_map"};selected.InfoAt=DateTime.UtcNow.AddMinutes(-2);selected.InfoError="A2S 无响应";modules[0].Tick();Page(form,0,"rounds-stale.png");Check(Field<Label>(modules[0],"syncStatus").Text.Contains("上次数据成功更新为")&&Field<Label>(modules[0],"syncStatus").ForeColor==Color.Firebrick,"round card marks cached population and map");
+    var details=(ServerDetailsModule)modules[1];var service=Field<ServerDetailsService>(details,"service");service.Snapshot.Info=selected.Info;service.Snapshot.InfoAt=selected.InfoAt;service.Snapshot.InfoError="查询失败";Call(details,"Render");Page(form,1,"details-stale.png");Check(Field<Label>(details,"dataState").Text.Contains("上次数据成功更新为")&&Field<Label>(details,"dataState").ForeColor==Color.Firebrick,"details card shows stale marker and relative update time");service.Snapshot.InfoError=null;service.Snapshot.InfoAt=DateTime.UtcNow;Call(details,"Render");Check(Field<Label>(details,"dataState").ForeColor==Ui.Muted,"details recovery clears stale marker");
+    Page(form,6,"settings.png");var settingsScroll=modules[6].View.Controls.OfType<SlimScroll>().Single();settingsScroll.Value=settingsScroll.Maximum;Page(form,6,"settings-behavior.png");var behavior=All(modules[6].View).OfType<FluentCheck>().Single(c=>c.Text.StartsWith("关闭窗口后"));behavior.Checked=false;Check(!context.Settings.CloseToTray,"settings close behavior updates persisted setting");
+    context.Settings.CrosshairHotkey="Ctrl+Alt+F11";context.Settings.TimerHotkey="Ctrl+Alt+F12";form.RegisterShortcuts();Check(form.CrosshairHotkeyStatus!="尚未注册"&&form.TimerHotkeyStatus!="尚未注册","each configurable shortcut reports its own native registration result");
+    var queue=Field<List<PendingRestart>>(form,"pendingRestartServers");selected.Round=new RoundSnapshot{Data=new ApiServer{rounds_left=0,round_time_left=1},Stamp=Stopwatch.GetTimestamp()};context.Settings.RestartReminderEnabled=true;queue.Add(new PendingRestart(selected,DateTime.UtcNow.AddSeconds(-5)));Call(form,"PruneRestartQueue");Check(queue.Count==0,"main window drops expired queued restart before showing a dialog");
+   }
+   Console.WriteLine(count+" interaction UI checks passed");return 0;
+  }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
+ }
+}

@@ -103,7 +103,7 @@ namespace RxToolbox {
    var affiliate=new ServerEntry{Name="①服(附属)"};
    var exchange=new ServerEntry{Name="[CN]Neo RXBreach 兑换服|社区"};
    var reminder=new RestartReminder(new[]{main,affiliate,exchange});
-   Check(Settings.FromJson("{}").RestartReminderEnabled&&!Settings.FromJson(Json.Write(new Settings{RestartReminderEnabled=false})).RestartReminderEnabled,"restart reminder defaults on for existing settings and saves the off preference");
+   Check(!Settings.FromJson("{}").RestartReminderEnabled&&Settings.FromJson(Json.Write(new Settings{RestartReminderEnabled=true})).RestartReminderEnabled,"restart reminder waits for explicit confirmation by default and preserves an enabled saved preference");
    main.Round=RestartSample(0,61);
    Check(!reminder.ShouldNotify(main,true),"restart reminder waits until the final minute");
    main.Round=RestartSample(0,61,1);
@@ -132,6 +132,23 @@ namespace RxToolbox {
    Check(reminder.ShouldNotify(main,true),"a later restart cycle can trigger another reminder");
   }
   static void NvidiaChecks(){
+   var limited=NvidiaVibranceBridge.Error(Json.Read<System.Collections.Generic.Dictionary<string,object>>("{\"code\":-32029,\"message\":\"Rate limited\",\"data\":{\"retryAfter\":4}}")) as NvidiaRateLimitException;
+   Check(limited!=null&&limited.RetryAfter==4,"NVIDIA rate limit honors server retryAfter");
+   Check(((NvidiaRateLimitException)NvidiaVibranceBridge.Error(Json.Read<System.Collections.Generic.Dictionary<string,object>>("{\"code\":-32029}"))).RetryAfter==5,"NVIDIA rate limit has a safe fallback when retryAfter is missing");
+   Check(!(NvidiaVibranceBridge.Error(Json.Read<System.Collections.Generic.Dictionary<string,object>>("{\"code\":-1}")) is NvidiaRateLimitException),"other NVIDIA errors are not misreported as rate limits");
+   var cooldown=new NvidiaVibranceCooldown();var now=DateTime.UtcNow;cooldown.Pause(now,5);cooldown.Pause(now,2);
+   Check(cooldown.Remaining(now)==5&&cooldown.Remaining(now.AddSeconds(4.5))==1&&cooldown.Remaining(now.AddSeconds(5))==0,"cooldown cannot shorten server wait and expires without queuing a toggle");
+   Check(NvidiaVibranceHotkey.Valid(System.Windows.Forms.Keys.Control|System.Windows.Forms.Keys.F10)&&NvidiaVibranceHotkey.Valid(System.Windows.Forms.Keys.F7)&&!NvidiaVibranceHotkey.Valid(System.Windows.Forms.Keys.ControlKey),"vibrance accepts single keys and modifier combinations, rejects modifier-only keys");
+   int vibranceCalls=0;bool target=true;
+   Func<string,object,System.Collections.Generic.Dictionary<string,object>> vibranceCall=(name,args)=>{
+    vibranceCalls++;if(name=="nvapp_overlay_get_status")return Json.Read<System.Collections.Generic.Dictionary<string,object>>("{\"structuredContent\":{\"rtxDvc\":true}}");
+    var data=Json.Read<System.Collections.Generic.Dictionary<string,object>>(Json.Write(args));target=(bool)data["enable"];Check(name=="nvapp_overlay_configure_filters"&&(string)data["filter"]=="rtx_dvc","vibrance changes only the requested filter");
+    return Json.Read<System.Collections.Generic.Dictionary<string,object>>("{\"content\":[{\"type\":\"text\",\"text\":\"disabled\"}]}");
+   };
+   Check(NvidiaVibranceBridge.Toggle(vibranceCall,()=>true)=="disabled"&&vibranceCalls==2&&!target,"vibrance reads actual state then toggles once");
+   vibranceCalls=0;try{NvidiaVibranceBridge.Toggle(vibranceCall,()=>false);}catch(InvalidOperationException){}Check(vibranceCalls==0,"vibrance does nothing outside game");
+   int focusChecks=0;try{NvidiaVibranceBridge.Toggle(vibranceCall,()=>++focusChecks==1);}catch(InvalidOperationException){}Check(vibranceCalls==1,"vibrance cancels when focus leaves during status read");
+   bool missingRejected=false;try{NvidiaVibranceBridge.State(Json.Read<System.Collections.Generic.Dictionary<string,object>>("{\"structuredContent\":{}}"));}catch(InvalidOperationException){missingRejected=true;}Check(missingRejected,"missing vibrance state is never treated as disabled");
    Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NvidiaApi.DrsSetting))==12320&&System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NvidiaApi.DrsSetting),"Current").ToInt32()==8220,"NVAPI setting ABI matches NVIDIA header including both 4100-byte unions");
    Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NvidiaApi.DrsApplication))==20492&&System.Runtime.InteropServices.Marshal.SizeOf(typeof(NvidiaApi.DrsProfile))==4116,"NVAPI application v4 and profile ABI match NVIDIA headers");
    var api=new FakeNvidia();api.Values[NvidiaFilters.SettingIds[0]]=new NvidiaSettingBackup{Id=NvidiaFilters.SettingIds[0],Value=7,UserValue=true};
@@ -170,6 +187,16 @@ namespace RxToolbox {
     clock=clock.AddSeconds(10);Check(join.Elapsed==TimeSpan.FromSeconds(1),"auto join elapsed time freezes when a connection is launched");
     join.Start(server);clock=clock.AddSeconds(3);join.Stop();clock=clock.AddSeconds(5);Check(join.Elapsed==TimeSpan.FromSeconds(3),"cancelled auto join retains its elapsed time");
     join.Start(server);Check(join.Elapsed==TimeSpan.Zero,"starting another auto join resets its elapsed time");join.Stop();
+   }
+   queries=0;launches=0;
+   response=new A2sInfo{Players=70,MaxPlayers=70};
+   using(var join=new AutoJoinService((h,p)=>response,uri=>launches++,()=>clock)){
+    join.Start(server,true);
+    foreach(int free in new[]{0,1,7}){response=new A2sInfo{Players=70-free,MaxPlayers=70};clock=clock.AddSeconds(1);await join.PollAsync();Check(join.Running&&launches==0,"no VIP waits with "+free+" free slots");}
+    response=new A2sInfo{Players=62,MaxPlayers=70};clock=clock.AddSeconds(1);await join.PollAsync();Check(!join.Running&&launches==1,"no VIP connects with exactly eight free slots");
+    join.Start(server);response=new A2sInfo{Players=69,MaxPlayers=70};await join.PollAsync();Check(!join.Running&&launches==2,"disabling no VIP restores one-slot joining");
+    join.Start(new[]{server,new ServerEntry{Host="127.0.0.2",Port=27016,Name="第二目标"}},true);response=new A2sInfo{Players=63,MaxPlayers=70};await join.PollAsync();Check(join.Running&&launches==2,"no VIP threshold applies to every selected target");
+    response=new A2sInfo{Players=61,MaxPlayers=70};clock=clock.AddSeconds(1);await join.PollAsync();Check(!join.Running&&launches==3,"multiple no VIP targets still launch only one connection above threshold");
    }
    queries=0;launches=0;
    using(var join=new AutoJoinService((h,p)=>{queries++;if(queries==1)throw new IOException("timeout");return new A2sInfo{Players=1,MaxPlayers=2};},uri=>launches++,()=>clock)){
@@ -211,6 +238,19 @@ namespace RxToolbox {
   static void Reject(Action action,string name){try{action();}catch{Check(true,name);return;}throw new Exception("Expected rejection: "+name);}
   static string Encode(byte[] b,bool legacy){b[0]=(byte)(b.Skip(1).Sum(x=>(int)x)&255);BigInteger n=0;foreach(byte x in b)n=(n<<8)+x;const string a="ABCDEFGHJKLMNOPQRSTUVWXYZabcdefhijkmnopqrstuvwxyz23456789";var s=new StringBuilder();int len=legacy?25:44;for(int i=0;i<len;i++){s.Append(a[(int)(n%57)]);n/=57;}return legacy?"CSGO-"+string.Join("-",Enumerable.Range(0,5).Select(i=>s.ToString().Substring(i*5,5))):"CS"+s;}
   static byte[] InfoPacket(){using(var m=new MemoryStream())using(var w=new BinaryWriter(m)){w.Write(-1);w.Write((byte)0x49);w.Write((byte)17);foreach(string s in new[]{"测试服务器","rx_site","garrysmod","RXBreach"}){w.Write(Encoding.UTF8.GetBytes(s));w.Write((byte)0);}w.Write((ushort)4000);w.Write((byte)12);w.Write((byte)64);w.Write((byte)2);return m.ToArray();}}
+  static void LocalBroadcastChecks(){
+   string folder=Path.Combine(Path.GetTempPath(),"rxsend-local-broadcast-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+   try{
+    string path=Path.Combine(folder,"custom.json"),cache=Path.Combine(folder,"cache.json");var store=new LocalBroadcastStore(path);
+    Check(store.Items.Length==0&&store.Error==null,"new local broadcast library starts empty");store.Add("广播❤\n第二行");string id=store.Items[0].Id;Check(new LocalBroadcastStore(path).Items[0].Text=="广播❤\n第二行","local broadcast survives a fresh process load with multiline Unicode intact");
+    store.Add("另一条");store.Update(id,"编辑后的广播♥");Check(store.Items.Single(item=>item.Id==id).Text=="编辑后的广播♥"&&store.Items.Length==2,"editing preserves template identity and other templates");Check(File.Exists(path+".bak"),"atomic local broadcast writes retain the previous file as a backup");
+    string before=File.ReadAllText(path);BroadcastTemplates.Refresh(cache,url=>"[\"在线更新\"]");Check(File.ReadAllText(path)==before&&new LocalBroadcastStore(path).Items.Length==2,"online refresh never overwrites separately stored local broadcasts");
+    Reject(()=>store.Add(" "),"blank local broadcasts are rejected");Reject(()=>store.Update(id,new string('x',4001)),"oversized local broadcasts are rejected");Check(File.ReadAllText(path)==before,"validation failures leave persisted templates unchanged");
+    using(var held=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None)){Reject(()=>store.Update(id,"不能保存的内容"),"write failures surface instead of pretending to save");Check(store.Items.Single(item=>item.Id==id).Text=="编辑后的广播♥","failed writes do not mutate in-memory templates");}
+    store.Delete(id);var reopened=new LocalBroadcastStore(path);Check(reopened.Items.Length==1&&reopened.Items.All(item=>item.Id!=id),"deleting a local template persists and leaves unrelated templates intact");
+    File.WriteAllText(path,"damaged library");var damaged=new LocalBroadcastStore(path);Check(damaged.Error!=null,"corrupt local templates report a readable error");Reject(()=>damaged.Add("new"),"a damaged local library cannot be silently overwritten");Check(File.ReadAllText(path)=="damaged library","failed recovery preserves the original damaged file");
+   }finally{Directory.Delete(folder,true);}
+  }
   static void BroadcastChecks(){
    string root=Path.Combine(Path.GetTempPath(),"rx-broadcast-"+Guid.NewGuid().ToString("N"));string cache=Path.Combine(root,"templates.json");
    try{
@@ -287,6 +327,9 @@ namespace RxToolbox {
     service.Select(second);await service.PollAsync();service.Select(first);await service.PollAsync();Check(infoCalls==3&&service.Snapshot.Info.Name==first.Host,"switching back uses that server's own cached data and cooldown");
     var cachedPlayers=service.Snapshot.Players;time=time.AddSeconds(30);failPlayers=true;await service.PollAsync();Check(service.Snapshot.InfoError==null&&service.Snapshot.PlayersError!=null&&object.ReferenceEquals(cachedPlayers,service.Snapshot.Players),"player-query failure retains its last successful list while updating server info");
     var cachedInfo=service.Snapshot.Info;failInfo=true;time=time.AddSeconds(30);await service.PollAsync();int attempts=infoCalls;await service.PollAsync();Check(service.Snapshot.InfoError!=null&&object.ReferenceEquals(cachedInfo,service.Snapshot.Info)&&attempts==infoCalls,"failed queries retain cached info and do not cause immediate retries");
+    await service.PollAsync(true);Check(infoCalls==attempts+1&&service.Snapshot.InfoError!=null,"manual queries bypass failure cooldown immediately");
+    failInfo=failPlayers=false;await service.PollAsync(true);Check(service.Snapshot.InfoError==null&&service.Snapshot.PlayersError==null&&!object.ReferenceEquals(cachedInfo,service.Snapshot.Info),"manual retry recovers data and clears stale errors");
+    attempts=infoCalls;await service.PollAsync();Check(infoCalls==attempts,"automatic polling retains cooldown after manual recovery");
    }
    using(var release=new System.Threading.ManualResetEventSlim(false)){
     var entered=new TaskCompletionSource<bool>();int queried=0;
@@ -301,7 +344,25 @@ namespace RxToolbox {
     service.Select(first);var pending=service.PollAsync();await entered.Task;service.Dispose();release.Set();await pending;Check(playerQueries==0&&service.Snapshot.Info==null,"disposing details service prevents late UI data and further player requests");
    }
   }
-  [STAThread]public static int Main(){try{
+  static void InteractionChecks(){
+   byte[] on=FilterToggleSound.Wave(true),off=FilterToggleSound.Wave(false);Check(Encoding.ASCII.GetString(on,0,4)=="RIFF"&&BitConverter.ToInt32(on,40)==on.Length-44&&!on.SequenceEqual(off),"filter fallback sounds are short valid WAV files with distinct on and off tones");
+   Check(DataFreshness.Describe(DateTime.UtcNow.AddMinutes(-3),true).Contains("上次数据成功更新为 3 分钟前"),"last successful update uses requested wording");
+   var server=new ServerEntry{Host="127.0.0.1",Port=27015,Name="测试服",Round=RestartSample(0,40)};var now=DateTime.UtcNow;var pending=new PendingRestart(server,now);
+   Check(pending.IsValid(new[]{server},now,s=>true),"pending restart keeps a live final-minute reminder");
+   Check(!pending.IsValid(new[]{server},now.AddSeconds(41),s=>true),"expired queued restart is dropped even if a later snapshot looks due");
+   Check(!pending.IsValid(new[]{server},now,s=>false),"queued restart respects changed reminder preferences");
+   server.Round=RestartSample(2,30);Check(!pending.IsValid(new[]{server},now,s=>true),"queued restart is dropped after a new round starts");
+   server.Round=RestartSample(0,30,91);Check(!pending.IsValid(new[]{server},now,s=>true),"queued restart is dropped when round data is stale");
+   Check(!pending.IsValid(new ServerEntry[0],now,s=>true),"queued restart is dropped when server disappears");
+   uint mods,key;Check(Shortcut.TryParse("Ctrl+Alt+F8",out mods,out key)&&mods==3&&key==(uint)System.Windows.Forms.Keys.F8,"default shortcut parses to native modifiers");
+   Check(Shortcut.TryParse("Ctrl+Shift+F10",out mods,out key)&&mods==6,"custom shortcut supports control and shift");
+   foreach(var invalid in new[]{"F8","Ctrl+Alt","Ctrl+ControlKey","bad",""})Check(!Shortcut.TryParse(invalid,out mods,out key),"invalid or unmodified shortcuts are rejected");
+   var preset=Json.Read<CrosshairPreset>(Json.Write(new CrosshairPreset{Name="A",Profile=new CrosshairProfile(),Scale=3,X=100,Y=-50}));Check(preset.Scale==3&&preset.X==100&&preset.Y==-50,"preset serialization retains scale and placement");
+   preset=Json.Read<CrosshairPreset>("{\"Name\":\"legacy\",\"Profile\":{}}");Check(!preset.Scale.HasValue&&!preset.X.HasValue&&!preset.Y.HasValue,"legacy presets leave unsaved placement untouched");
+   Check(DataFreshness.IsOld(now,true)&&!DataFreshness.IsOld(now,false),"data status clears failure marker after recovery");
+   Check(DataFreshness.IsOld(now.AddMinutes(-2),false),"aging cached data is marked stale without a fresh failure");
+  }
+  [STAThread]public static int Main(){try{InteractionChecks();
    PlayerQueryChecks();Task.Run((Func<Task>)ServerDetailsChecks).GetAwaiter().GetResult();
    SingleInstanceChecks();
    PrivacyChecks();
@@ -311,7 +372,7 @@ namespace RxToolbox {
    fs.ExperimentalFullscreen=true;Check(!FullscreenOverlay.IsAuthorized(fs),"fullscreen cannot activate without current risk consent");
    fs.FullscreenConsentVersion=FullscreenRiskDialog.ConsentVersion;Check(FullscreenOverlay.IsAuthorized(Settings.FromJson(Json.Write(fs))),"confirmed fullscreen enable survives settings restart round trip");
    fs.ExperimentalFullscreen=false;Check(!FullscreenOverlay.IsAuthorized(Settings.FromJson(Json.Write(fs))),"disabled fullscreen remains off after restart");
-   BroadcastChecks();
+   LocalBroadcastChecks();BroadcastChecks();
    NvidiaChecks();
    var cs=CrosshairImport.Parse("CSvbPubOq37zTGqtsPTP5QTrp5CB4xFXiKRLfzJsm49ZRe");Check(cs.Red==255&&cs.Green==0&&cs.Blue==0&&cs.Length==5&&cs.Thickness==1&&cs.Dot&&cs.ReferenceHeight==768,"current CS2 reference vector");
    var old=CrosshairImport.Parse("CSGO-Cn37R-YE7vo-pLCAL-aURmZ-z6zkG");Check(old.Source.Contains("旧版"),"legacy CSGO reference vector");

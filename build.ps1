@@ -8,7 +8,12 @@ New-Item -ItemType Directory -Force (Join-Path $root 'build') | Out-Null
 & (Join-Path $root 'build-fullscreen.ps1') -Test:$Test
 $overlayResources=@("/resource:$root/build/fullscreen/RxFullscreen.dll,RxToolbox.RxFullscreen.dll","/resource:$root/build/fullscreen/RxFullscreenLoader.exe,RxToolbox.RxFullscreenLoader.exe")
 $sources = @(Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object FullName)
-$refs = @('/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.Numerics.dll','/r:System.Net.Http.dll')
+$refs = @('/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.Numerics.dll','/r:System.Net.Http.dll','/r:System.IO.Compression.dll')
+& (Join-Path $root 'restore-markdown.ps1')
+    $markdownLib=Join-Path $root 'lib/markdig'
+
+    $refs+=@(Get-ChildItem $markdownLib -Filter *.dll | ForEach-Object { '/r:'+$_.FullName; '/resource:'+$_.FullName+',RxToolbox.Dependency.'+$_.Name })
+
 & $compiler /nologo /optimize+ /target:winexe /platform:x86 /utf8output /main:RxToolbox.Program "/win32manifest:$root/src/app.manifest" "/win32icon:$root/assets/app.ico" "/resource:$root/assets/app.png,RxToolbox.Brand" "/resource:$root/LICENSE,RxToolbox.LICENSE" "/resource:$root/THIRD-PARTY-NOTICES.md,RxToolbox.NOTICES" "/out:$root/build/RxToolbox.exe" @overlayResources @refs @sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 if ($Test) {

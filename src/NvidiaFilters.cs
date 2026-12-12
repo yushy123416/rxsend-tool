@@ -55,9 +55,9 @@ namespace RxToolbox {
    }return "";
   }
   internal static NvidiaEnvironment Detect(string selected){
-   var state=new NvidiaEnvironment();try{using(var api=new NvidiaApi()){state.Gpu=api.Gpu();state.HasGpu=true;}}catch(Exception e){state.Gpu=e.Message;}
-   try{state.AppPath=FindApp();state.App=state.AppPath==""?"未检测到 NVIDIA App（GeForce Experience 不算）":"NVIDIA App "+FileVersionInfo.GetVersionInfo(state.AppPath).ProductVersion;}catch(Exception e){state.App="检测失败："+e.Message;}
-   try{state.Game=string.IsNullOrEmpty(selected)?FindGame():ValidateGame(selected);}catch(Exception e){state.Error=e.Message;}
+   var state=new NvidiaEnvironment();try{using(var api=new NvidiaApi()){state.Gpu=api.Gpu();state.HasGpu=true;}}catch(Exception e){Log.Limited("检测 NVIDIA 显卡",e);state.Gpu=e.Message;}
+   try{state.AppPath=FindApp();state.App=state.AppPath==""?"未检测到 NVIDIA App（GeForce Experience 不算）":"NVIDIA App "+FileVersionInfo.GetVersionInfo(state.AppPath).ProductVersion;}catch(Exception e){Log.Limited("检测 NVIDIA App",e);state.App="检测失败："+e.Message;}
+   try{state.Game=string.IsNullOrEmpty(selected)?FindGame():ValidateGame(selected);}catch(Exception e){Log.Limited("检测 GMod",e);state.Error=e.Message;}
    return state;
   }
   static void EnsureClosed(){foreach(string name in new[]{"gmod","gmod_win64","hl2"})foreach(var process in Process.GetProcessesByName(name))using(process)throw new InvalidOperationException("请先退出 GMod，再修改或还原滤镜配置。");}
@@ -109,13 +109,30 @@ namespace RxToolbox {
     api.Save();
     return true;
   }
+  internal static void EnableAll(string game){
+   EnsureClosed();
+   if(NvidiaOverlayProtection.Status()!=NvidiaOverlayProtection.PatchState.Supported)throw new InvalidOperationException("当前 Overlay 不支持启用。");
+   if(File.Exists(BackupPath))throw new InvalidOperationException("请先恢复原有配置。");
+   try{Apply(game);NvidiaOverlayProtection.Change(false);}
+   catch(Exception error){
+    try{if(NvidiaOverlayProtection.Status()==NvidiaOverlayProtection.PatchState.Installed)NvidiaOverlayProtection.Change(true);if(File.Exists(BackupPath))Restore();}
+    catch(Exception rollback){throw new InvalidOperationException("启用未完成："+error.Message+"；恢复未完成："+rollback.Message+"。原配置备份已保留。",error);}
+    throw;
+   }
+  }
+  internal static void RestoreAll(){
+   EnsureClosed();var errors=new System.Collections.Generic.List<string>();
+   try{var state=NvidiaOverlayProtection.Status();if(NvidiaOverlayProtection.HasBackup)NvidiaOverlayProtection.Change(true);}catch(Exception e){errors.Add(e.Message);}
+   try{if(File.Exists(BackupPath))Restore();}catch(Exception e){errors.Add(e.Message);}
+   if(errors.Count>0)throw new InvalidOperationException("恢复未完成："+string.Join("；",errors));
+  }
   internal static string ResultPath(string token){Guid parsed;if(!Guid.TryParseExact(token,"N",out parsed))throw new ArgumentException("无效的操作编号");return Path.Combine(Settings.Folder,"nvidia-result-"+token+".json");}
   internal static void RunHelper(string[] args){
    if(args.Length!=4)throw new ArgumentException("无效的滤镜操作参数");string result=ResultPath(args[3]);string message;int code=0;
    try{using(var identity=WindowsIdentity.GetCurrent())if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))throw new InvalidOperationException("需要管理员权限才能写入 NVIDIA 驱动配置。");
     using(var operation=new System.Threading.Mutex(false,"Local\\RxToolbox.NvidiaFilters")){
      if(!operation.WaitOne(0))throw new InvalidOperationException("另一项滤镜配置操作正在进行，请稍后重试。");
-     try{if(args[1]=="apply"){Apply(args[2]);message="已写入并校验驱动配置。请开启 NVIDIA 游戏内覆盖和“游戏滤镜和照片模式”，重启 GMod 后按 Alt+F3 验证。若仍提示不支持，说明此版本 NVIDIA App / 驱动限制了该游戏。";}else if(args[1]=="restore"){Restore();message="已还原原有驱动设置。请重启 GMod。";}else if(args[1]=="protect-session"||args[1]=="restore-overlay"){EnsureClosed();message=NvidiaOverlayProtection.Change(args[1]=="restore-overlay");}else throw new ArgumentException("未知的滤镜操作");}finally{operation.ReleaseMutex();}
+     try{if(args[1]=="enable-all"){EnableAll(args[2]);message="已启用滤镜和会话保护。请在 NVIDIA App 关闭再开启游戏内覆盖。";}else if(args[1]=="restore-all"){RestoreAll();message="已恢复原有配置。请重启游戏内覆盖。";}else if(args[1]=="apply"){Apply(args[2]);message="已写入并校验驱动配置。请开启 NVIDIA 游戏内覆盖和“游戏滤镜和照片模式”，重启 GMod 后按 Alt+F3 验证。若仍提示不支持，说明此版本 NVIDIA App / 驱动限制了该游戏。";}else if(args[1]=="restore"){Restore();message="已还原原有驱动设置。请重启 GMod。";}else if(args[1]=="protect-session"||args[1]=="restore-overlay"){EnsureClosed();message=NvidiaOverlayProtection.Change(args[1]=="restore-overlay");}else throw new ArgumentException("未知的滤镜操作");}finally{operation.ReleaseMutex();}
     }
    }catch(Exception e){Log.Write(e);message=e.Message;code=1;}
    Directory.CreateDirectory(Settings.Folder);File.WriteAllText(result,Json.Write(message));Environment.ExitCode=code;

@@ -22,7 +22,10 @@ namespace RxToolbox {
   [DllImport("user32.dll")]internal static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam);
  }
  internal class LayeredOverlay : Form {
-  readonly bool passThrough;
+  bool passThrough;
+  [DllImport("user32.dll",EntryPoint="GetWindowLong")]static extern int GetStyle(IntPtr hwnd,int index);
+  [DllImport("user32.dll",EntryPoint="SetWindowLong")]static extern int SetStyle(IntPtr hwnd,int index,int value);
+  protected void SetPassThrough(bool value){passThrough=value;if(IsHandleCreated){int style=GetStyle(Handle,-20);SetStyle(Handle,-20,value?style|0x20:style&~0x20);}}
   internal Bitmap Surface;internal int SurfaceRevision;
   protected override void Dispose(bool disposing){if(disposing&&Surface!=null){Surface.Dispose();Surface=null;}base.Dispose(disposing);}
   public LayeredOverlay(bool through) {passThrough=through;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;}
@@ -47,13 +50,24 @@ namespace RxToolbox {
   }
  }
  internal sealed class TimerOverlay : LayeredOverlay {
-  readonly Settings settings;readonly RoundService service;readonly ContextMenuStrip serverMenu=new ContextMenuStrip();string last="";public event Action Moved,ConfigureRequested,SelectionChanged;
-  public TimerOverlay(Settings s,RoundService rounds):base(false){settings=s;service=rounds;Location=new Point(s.TimerX,s.TimerY);}
+  readonly Timer lockHover=new Timer{Interval=100};readonly System.Diagnostics.Stopwatch lockClock=System.Diagnostics.Stopwatch.StartNew();long lockHideAt;
+  readonly TimerLockOverlay lockButton;readonly Settings settings;readonly RoundService service;readonly ContextMenuStrip serverMenu=new ContextMenuStrip();string last="";public event Action Moved,ConfigureRequested,SelectionChanged;
+  public TimerOverlay(Settings s,RoundService rounds):base(false){settings=s;service=rounds;Location=new Point(s.TimerX,s.TimerY);SetPassThrough(s.TimerLocked);lockButton=new TimerLockOverlay(()=>{SetLocked(!settings.TimerLocked);if(SelectionChanged!=null)SelectionChanged();});LocationChanged+=delegate{PositionLock();};lockHover.Tick+=delegate{UpdateLockVisibility(Cursor.Position,lockClock.ElapsedMilliseconds);};}
   public void Update(ServerEntry server,string error){
    var appearance=settings.TimerAppearance;var content=TimerContent.From(server,settings.OffsetSeconds);
-   string key=content.Name+content.Time+content.Phase+content.Rounds+content.Mode+Json.Write(appearance);if(key==last)return;last=key;
-   using(var bitmap=TimerRenderer.Render(appearance,content)){using(var g=Graphics.FromImage(bitmap))using(var brush=new SolidBrush(Color.FromArgb(1,0,0,0)))g.FillRectangle(brush,0,0,bitmap.Width,20);var p=Location;if(!Screen.AllScreens.AnyIntersect(new Rectangle(p,bitmap.Size)))p=new Point(Screen.PrimaryScreen.WorkingArea.Left+32,Screen.PrimaryScreen.WorkingArea.Top+80);Present(bitmap,p.X,p.Y);}
+   string key=content.Name+content.Time+content.Phase+content.Rounds+content.Mode+settings.TimerLocked+Json.Write(appearance);if(key==last)return;last=key;
+   using(var bitmap=TimerRenderer.Render(appearance,content)){using(var g=Graphics.FromImage(bitmap))using(var brush=new SolidBrush(Color.FromArgb(1,0,0,0)))g.FillRectangle(brush,0,0,bitmap.Width,20);var p=Location;if(!Screen.AllScreens.AnyIntersect(new Rectangle(p,bitmap.Size)))p=new Point(Screen.PrimaryScreen.WorkingArea.Left+32,Screen.PrimaryScreen.WorkingArea.Top+80);Present(bitmap,p.X,p.Y);PositionLock();}
   }
+  public void SetLocked(bool value){if(settings.TimerLocked==value)return;settings.TimerLocked=value;SetPassThrough(value);lockButton.Update(value,settings.TimerAppearance);last="";Update(service.TimerSelected,service.Error);}
+  void PositionLock(){if(lockButton==null||lockButton.IsDisposed)return;var area=Screen.FromRectangle(Bounds).WorkingArea;int x=Left+settings.TimerAppearance.Width+6,y=Top+2;if(x+lockButton.Width>area.Right){x=area.Right-lockButton.Width;y=Math.Min(Bottom+6,area.Bottom-lockButton.Height);}lockButton.Location=new Point(x,y);lockButton.Update(settings.TimerLocked,settings.TimerAppearance);}
+  protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(lockButton==null||lockButton.IsDisposed)return;if(Visible){PositionLock();lockHideAt=lockClock.ElapsedMilliseconds+2000;lockHover.Start();UpdateLockVisibility(Cursor.Position,lockClock.ElapsedMilliseconds);}else{lockHover.Stop();lockButton.Hide();}}
+  internal void UpdateLockVisibility(Point cursor,long now){
+   if(!Visible){lockButton.Hide();return;}
+   var area=Rectangle.Union(Bounds,lockButton.Bounds);area.Inflate(12,12);
+   if(area.Contains(cursor))lockHideAt=now+2000;
+   if(now<lockHideAt){if(!lockButton.Visible)lockButton.Show(this);}else lockButton.Hide();
+  }
+  public void ResetPosition(){var area=Screen.PrimaryScreen.WorkingArea;Location=new Point(area.Left+32,area.Top+80);settings.TimerX=Left;settings.TimerY=Top;last="";Update(service.TimerSelected,service.Error);if(Moved!=null)Moved();}
   bool NameHit(Point point){var p=settings.TimerAppearance.Parts[0];return p.Visible&&new Rectangle(p.X+p.Width-30,p.Y+p.Height/2-18,36,36).Contains(point);}
   void ShowServers(){
    for(int i=serverMenu.Items.Count-1;i>=0;i--)serverMenu.Items[i].Dispose();serverMenu.Items.Clear();var follow=serverMenu.Items.Add("跟随主界面选择");((ToolStripMenuItem)follow).Checked=string.IsNullOrEmpty(settings.TimerServer);follow.Click+=delegate{SelectServer("");};serverMenu.Items.Add(new ToolStripSeparator());
@@ -61,9 +75,17 @@ namespace RxToolbox {
    serverMenu.Items.Add(new ToolStripSeparator());serverMenu.Items.Add("外观与布局…",null,delegate{if(ConfigureRequested!=null)ConfigureRequested();});serverMenu.Show(Cursor.Position);
   }
   void SelectServer(string key){settings.TimerServer=key;if(SelectionChanged!=null)SelectionChanged();Update(service.TimerSelected,service.Error);}
-  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left&&NameHit(e.Location))ShowServers();}
-  protected override void WndProc(ref Message m){if(m.Msg==0x84){long packed=m.LParam.ToInt64();var point=PointToClient(new Point((short)(packed&0xffff),(short)((packed>>16)&0xffff)));if(NameHit(point)){m.Result=(IntPtr)1;return;}}if(m.Msg==0x7b){ShowServers();return;}base.WndProc(ref m);if(m.Msg==0x232){settings.TimerX=Left;settings.TimerY=Top;if(Moved!=null)Moved();}}
-  protected override void Dispose(bool disposing){if(disposing)serverMenu.Dispose();base.Dispose(disposing);}
+  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(!settings.TimerLocked&&e.Button==MouseButtons.Left&&NameHit(e.Location))ShowServers();}
+  protected override void WndProc(ref Message m){if(settings.TimerLocked&&(m.Msg==0x84||m.Msg==0x7b)){m.Result=(IntPtr)(m.Msg==0x84?-1:0);return;}if(m.Msg==0x84){long packed=m.LParam.ToInt64();var point=PointToClient(new Point((short)(packed&0xffff),(short)((packed>>16)&0xffff)));if(NameHit(point)){m.Result=(IntPtr)1;return;}}if(m.Msg==0x7b){ShowServers();return;}base.WndProc(ref m);if(m.Msg==0x232&&!settings.TimerLocked){settings.TimerX=Left;settings.TimerY=Top;if(Moved!=null)Moved();}}
+  protected override void Dispose(bool disposing){if(disposing){lockHover.Stop();lockHover.Dispose();lockButton.Dispose();serverMenu.Dispose();}base.Dispose(disposing);}
+ }
+ internal sealed class TimerLockOverlay : LayeredOverlay {
+  readonly Action toggle;readonly ToolTip hint=new ToolTip();bool? renderedLocked;int renderedColor;
+  internal TimerLockOverlay(Action action):base(false){toggle=action;Size=new Size(26,26);Cursor=Cursors.Hand;AccessibleName="锁定或解锁计时浮窗";}
+  internal void Update(bool locked,TimerAppearance appearance){if(renderedLocked==locked&&renderedColor==appearance.Foreground)return;renderedLocked=locked;renderedColor=appearance.Foreground;hint.SetToolTip(this,locked?"解锁位置，恢复鼠标操作":"锁定位置，鼠标穿透（仍可点击此图标解锁）");using(var bitmap=new Bitmap(26,26,PixelFormat.Format32bppPArgb)){using(var g=Graphics.FromImage(bitmap)){g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;using(var bg=new SolidBrush(Color.FromArgb(230,Color.FromArgb(appearance.Background))))using(var path=Ui.Round(new RectangleF(0,0,26,26),5))g.FillPath(bg,path);using(var pen=new Pen(Color.FromArgb(255,Color.FromArgb(appearance.Foreground)),2)){g.DrawArc(pen,locked?8:12,4,10,13,180,180);g.DrawRectangle(pen,6,11,14,10);g.DrawLine(pen,13,15,13,18);}}Present(bitmap,Left,Top);}}
+  protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left)toggle();}
+  protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=(IntPtr)1;return;}base.WndProc(ref m);}
+  protected override void Dispose(bool disposing){if(disposing)hint.Dispose();base.Dispose(disposing);}
  }
  internal static class ScreenHelpers {internal static bool AnyIntersect(this Screen[] screens,Rectangle r){foreach(var s in screens)if(s.WorkingArea.IntersectsWith(r))return true;return false;}}
 }

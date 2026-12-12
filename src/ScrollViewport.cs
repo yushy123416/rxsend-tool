@@ -109,9 +109,9 @@ namespace RxToolbox {
    e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
    if(showTrack)
     using(var track=Ui.Round(Rail(TrackInset,TrackLength),4))
-    using(var fill=new SolidBrush(Color.FromArgb(233,238,245)))e.Graphics.FillPath(fill,track);
+    using(var fill=new SolidBrush(ThemeManager.Dark?Color.FromArgb(42,49,61):Color.FromArgb(233,238,245)))e.Graphics.FillPath(fill,track);
    using(var thumb=Ui.Round(Rail(ThumbStart,ThumbLength),4))
-   using(var fill=new SolidBrush(dragging?Ui.Accent:hover||Focused?Color.FromArgb(133,153,183):Color.FromArgb(188,200,218)))
+   using(var fill=new SolidBrush(dragging?Ui.Accent:ThemeManager.Dark?(hover||Focused?Color.FromArgb(116,131,155):Color.FromArgb(82,96,117)):(hover||Focused?Color.FromArgb(133,153,183):Color.FromArgb(188,200,218))))
     e.Graphics.FillPath(fill,thumb);
   }
 

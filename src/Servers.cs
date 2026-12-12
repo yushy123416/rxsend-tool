@@ -10,6 +10,10 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace RxToolbox {
+ internal static class DataFreshness {
+  internal static bool IsOld(DateTime at,bool failed){return failed||at==DateTime.MinValue||(DateTime.UtcNow-at).TotalSeconds>90;}
+  internal static string Describe(DateTime at,bool failed){if(at==DateTime.MinValue)return "尚无成功数据";double seconds=Math.Max(0,(DateTime.UtcNow-at).TotalSeconds);string age=seconds<60?((int)seconds)+" 秒前":seconds<3600?((int)(seconds/60))+" 分钟前":seconds<86400?((int)(seconds/3600))+" 小时前":((int)(seconds/86400))+" 天前";return "上次数据成功更新为 "+age;}
+ }
  public sealed class ApiEnvelope { public long server_time; public List<ApiServer> servers; }
  public sealed class ApiServer { public string server_name,ip,round_phase,mode_name; public int port,rounds_left=-1,round_time_left=-1; public long updated_at; }
  public sealed class RoundSnapshot {
@@ -89,7 +93,7 @@ namespace RxToolbox {
       server.Name=Privacy.Redact(row.server_name)??server.Name; server.Round=RoundSnapshot.Create(row,feed.ServerTime,DateTime.UtcNow);
      }
      Error=null; LastSuccess=DateTime.UtcNow;
-    } catch(Exception ex) {Error=ex is WebException||ex is IOException?"回合接口连接失败":"回合接口数据无效，请稍后重试";}
+    } catch(Exception ex) {Log.Limited("回合接口",ex);Error=ex is WebException||ex is IOException?"回合接口连接失败":"回合接口数据无效，请稍后重试";}
     if(!disposed&&Changed!=null) Changed();
     await infoTask;
    } catch(Exception ex) { Error="服务器信息刷新失败，请稍后重试"; Log.Write(ex); }
@@ -98,7 +102,7 @@ namespace RxToolbox {
   async Task Query(ServerEntry s) {
    await gate.WaitAsync();
    try { if(disposed)return; var info=await Task.Run(()=>A2s.QueryInfo(s.Host,s.Port)); if(!disposed) {s.Info=info;s.InfoAt=DateTime.UtcNow;s.InfoError=null;} }
-   catch(Exception) {if(!disposed)s.InfoError="A2S 无响应";}
+   catch(Exception ex) {Log.Limited("A2S 查询 "+s.Key,ex);if(!disposed)s.InfoError="A2S 无响应";}
    finally {gate.Release();}
   }
   public ServerEntry Selected {get {return Servers.FirstOrDefault(x=>x.Key==settings.SelectedServer);} }

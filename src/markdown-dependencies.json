@@ -1,0 +1,44 @@
+[
+  {
+    "package": "markdig",
+    "version": "0.30.4",
+    "path": "lib/net452/Markdig.dll",
+    "file": "Markdig.dll",
+    "sha256": "a7e1ea385d72e5501cf71b5a5e181ce2ba872d34770b5eae7a033feeb0a10150"
+  },
+  {
+    "package": "htmlagilitypack",
+    "version": "1.13.1",
+    "path": "lib/Net45/HtmlAgilityPack.dll",
+    "file": "HtmlAgilityPack.dll",
+    "sha256": "f46f70c229bfac5219547aab428f51a702a64a02fef9e568cc9db62c51faae59"
+  },
+  {
+    "package": "system.buffers",
+    "version": "4.5.1",
+    "path": "lib/net461/System.Buffers.dll",
+    "file": "System.Buffers.dll",
+    "sha256": "accccfbe45d9f08ffeed9916e37b33e98c65be012cfff6e7fa7b67210ce1fefb"
+  },
+  {
+    "package": "system.memory",
+    "version": "4.5.4",
+    "path": "lib/net461/System.Memory.dll",
+    "file": "System.Memory.dll",
+    "sha256": "8e76318e8b06692abf7dab1169d27d15557f7f0a34d36af6463eff0fe21213c7"
+  },
+  {
+    "package": "system.numerics.vectors",
+    "version": "4.5.0",
+    "path": "lib/net46/System.Numerics.Vectors.dll",
+    "file": "System.Numerics.Vectors.dll",
+    "sha256": "1d3ef8698281e7cf7371d1554afef5872b39f96c26da772210a33da041ba1183"
+  },
+  {
+    "package": "system.runtime.compilerservices.unsafe",
+    "version": "4.5.3",
+    "path": "lib/net461/System.Runtime.CompilerServices.Unsafe.dll",
+    "file": "System.Runtime.CompilerServices.Unsafe.dll",
+    "sha256": "66409f670315afe8610f17a4d3a1ee52d72b6a46c544cec97544e8385f90ad74"
+  }
+]

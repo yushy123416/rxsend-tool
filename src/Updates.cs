@@ -75,7 +75,8 @@ namespace RxToolbox {
  }
  internal sealed class SettingsModule : ToolModule {
   public override string Title{get{return "设置与更新";}}public override string Symbol{get{return "⚙";}}
-  readonly Label fullscreenStatus;readonly FlatButton fullscreenToggle;
+  readonly FluentCheck includeDumps;readonly FlatButton exportLogs;
+  readonly Label shortcutStatus;readonly Label fullscreenStatus;readonly FlatButton fullscreenToggle;
   readonly Label updateStatus;readonly FlatButton check;UpdateManifest pending;string payload;bool busy,autoStarted;
   internal Func<string,string,UpdateManifest> CheckUpdate=Updates.Check;
   internal Func<UpdateManifest,string> DownloadUpdate=Updates.Download;
@@ -84,27 +85,60 @@ namespace RxToolbox {
   public SettingsModule(ToolContext c):base(c){
    Header("设置与更新","");
    var card=new CardPanel{Location=new System.Drawing.Point(0,124),Size=new System.Drawing.Size(936,130)};Page.Controls.Add(card);
-   Ui.Label(card,"RXSend Tool",24,20,500,34,Ui.Heading);
+   Ui.Label(card,"RXSend Tool",24,20,230,34,Ui.Heading);
    ConfirmUpdate=(manifest,ready)=>{using(var dialog=new UpdateAnnouncementDialog(manifest,ready))return dialog.ShowDialog(C.Window);};
    ApplyUpdate=(file,manifest)=>{C.Save();Updates.Install(file,manifest);C.Window.ExitForUpdate();};
    check=Ui.Button(card,"检查更新",752,26,160,async delegate{if(pending!=null)await ShowUpdateAnnouncement();else await CheckForUpdates();},true);
    updateStatus=Ui.Label(card,"",24,65,888,44,Ui.Small,Ui.Muted);
    var license=new CardPanel{Location=new System.Drawing.Point(0,274),Size=new System.Drawing.Size(936,96)};Page.Controls.Add(license);
    Ui.Label(license,"GNU GPL v3.0",24,16,500,30,Ui.Heading);Ui.Button(license,"查看许可证",752,29,160,License);
-   var fullscreen=new CardPanel{Location=new System.Drawing.Point(0,390),Size=new System.Drawing.Size(936,238)};Page.Controls.Add(fullscreen);
-   Ui.Label(fullscreen,"实验性全屏模式",24,16,560,34,Ui.Heading);
-   Ui.Label(fullscreen,"让 64 位 GMod 全屏显示准星和回合计时；启用后重启工具自动恢复。",24,60,880,28,Ui.Small,Ui.Muted);
-   Ui.Label(fullscreen,"可能引起卡顿、崩溃或与其他游戏覆盖层冲突。开启前请阅读并确认。",24,91,880,28,Ui.Small,Ui.Muted);
-   fullscreenToggle=Ui.Button(fullscreen,"开启实验模式",24,137,190,ToggleFullscreen,true);
-   Ui.Button(fullscreen,"用途与风险",230,137,156,()=>{MessageBox.Show(C.Window,FullscreenRiskDialog.Explanation,"实验性全屏模式 · 用途与风险",MessageBoxButtons.OK,MessageBoxIcon.Warning);});
-   fullscreenStatus=Ui.Label(fullscreen,"",24,190,888,30,Ui.Small,Ui.Muted);Tick();
+   var diagnostics=new CardPanel{Location=new System.Drawing.Point(0,390),Size=new System.Drawing.Size(936,116)};Page.Controls.Add(diagnostics);
+   Ui.Label(diagnostics,"诊断日志",24,12,230,30,Ui.Heading);
+
+   includeDumps=Ui.Check(diagnostics,"包含崩溃 / 卡死转储",24,76,true,v=>{});includeDumps.Width=250;
+   exportLogs=Ui.Button(diagnostics,"导出日志",752,15,160,ExportLogs);
+   var fullscreen=new CardPanel{Location=new System.Drawing.Point(0,526),Size=new System.Drawing.Size(936,238)};Page.Controls.Add(fullscreen);
+   Ui.Label(fullscreen,"实验性全屏模式",24,16,410,34,Ui.Heading);
+   Ui.Label(fullscreen,"让 64 位 GMod 全屏显示准星和回合计时；启用后重启工具自动恢复。",24,56,410,44,Ui.Small,Ui.Muted);
+   Ui.Label(fullscreen,"可能引起卡顿、崩溃或与其他游戏覆盖层冲突。开启前请阅读并确认。",24,102,410,44,Ui.Small,Ui.Muted);
+   fullscreenToggle=Ui.Button(fullscreen,"开启实验模式",24,158,190,ToggleFullscreen,true);
+   Ui.Button(fullscreen,"用途与风险",230,158,156,()=>{MessageBox.Show(C.Window,FullscreenRiskDialog.Explanation,"实验性全屏模式 · 用途与风险",MessageBoxButtons.OK,MessageBoxIcon.Warning);});
+   fullscreenStatus=Ui.Label(fullscreen,"",24,210,410,30,Ui.Small,Ui.Muted);Tick();
+   var appearance=new CardPanel{Bounds=new System.Drawing.Rectangle(0,124,458,140)};Page.Controls.Add(appearance);
+   Ui.Label(appearance,"主题",24,16,180,30,Ui.Heading);
+   var theme=Ui.Combo(appearance,24,63,410);theme.Items.AddRange(new object[]{"亮色","暗色","跟随系统"});theme.SelectedIndex=C.Settings.Theme=="light"?0:C.Settings.Theme=="dark"?1:2;
+   theme.SelectedIndexChanged+=delegate{C.Settings.Theme=new[]{"light","dark","system"}[theme.SelectedIndex];C.Save();ThemeManager.Apply(C.Settings.Theme,C.Window);};
+   card.SetBounds(478,124,458,140);license.SetBounds(478,284,458,140);diagnostics.SetBounds(0,284,458,140);fullscreen.SetBounds(0,444,458,340);
+   check.SetBounds(274,20,160,38);updateStatus.SetBounds(24,70,410,50);
+   foreach(Control child in license.Controls)if(child is FlatButton)child.SetBounds(274,60,160,38);
+   exportLogs.SetBounds(274,16,160,38);
+   includeDumps.Top=76;
+   var behavior=new CardPanel{Location=new System.Drawing.Point(478,444),Size=new System.Drawing.Size(458,340)};Page.Controls.Add(behavior);
+   Ui.Label(behavior,"关闭行为与全局快捷键",24,16,410,30,Ui.Heading);
+   Ui.Check(behavior,"关闭窗口后在托盘继续运行",24,58,C.Settings.CloseToTray,v=>{C.Settings.CloseToTray=v;C.Save();}).Width=410;
+   Ui.Label(behavior,"点击输入框按组合键，需包含 Ctrl 或 Alt。",24,92,410,26,Ui.Small,Ui.Muted);
+   Ui.Label(behavior,"准星开关",24,132,90,28);var cross=Shortcut.Capture(behavior,124,128,C.Settings.CrosshairHotkey,310);
+   Ui.Label(behavior,"计时开关",24,176,90,28);var timer=Shortcut.Capture(behavior,124,172,C.Settings.TimerHotkey,310);
+   Ui.Button(behavior,"保存并注册",24,220,194,()=>{uint modifiers,key;if(!Shortcut.TryParse(cross.Text,out modifiers,out key)||!Shortcut.TryParse(timer.Text,out modifiers,out key)){C.Window.SetStatus("快捷键需包含 Ctrl 或 Alt 和一个非修饰键");return;}if(cross.Text==timer.Text){C.Window.SetStatus("准星和计时不能使用相同快捷键");return;}if((int)(Keys)new KeysConverter().ConvertFromInvariantString(cross.Text)==C.Settings.NvidiaVibranceShortcut||(int)(Keys)new KeysConverter().ConvertFromInvariantString(timer.Text)==C.Settings.NvidiaVibranceShortcut){C.Window.SetStatus("该组合键已用于滤镜开关，请换一组按键");return;}C.Settings.CrosshairHotkey=cross.Text;C.Settings.TimerHotkey=timer.Text;C.Save();C.Window.RegisterShortcuts();Tick();},true);
+   Ui.Button(behavior,"恢复默认快捷键",230,220,204,()=>{cross.Text="Ctrl+Alt+F8";timer.Text="Ctrl+Alt+F9";});
+   shortcutStatus=Ui.Label(behavior,"",24,266,410,62,Ui.Small,Ui.Muted);Tick();
+
+  }
+  async void ExportLogs(){
+   using(var dialog=new SaveFileDialog{Title="导出诊断日志",Filter="ZIP 日志包|*.zip",FileName="RXSendTool-Logs-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".zip",DefaultExt="zip",AddExtension=true,OverwritePrompt=true}){
+    if(dialog.ShowDialog(C.Window)!=DialogResult.OK)return;
+    exportLogs.Enabled=false;exportLogs.Text="正在导出…";bool dumps=includeDumps.Checked;
+    try{Log.Event("导出日志 includeDumps="+dumps);await Task.Run(()=>Log.Export(dialog.FileName,dumps));if(!Page.IsDisposed){C.Window.SetStatus("日志已导出："+dialog.FileName);MessageBox.Show(C.Window,"日志已导出：\r\n"+dialog.FileName,"导出完成",MessageBoxButtons.OK,MessageBoxIcon.Information);}}
+    catch(Exception ex){Log.Write("导出日志",ex);if(!Page.IsDisposed)MessageBox.Show(C.Window,"导出失败："+ex.Message,"导出日志",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+    finally{if(!Page.IsDisposed){exportLogs.Enabled=true;exportLogs.Text="导出日志";}}
+   }
   }
   internal async Task CheckForUpdates(){
    if(busy)return;
    if(string.IsNullOrWhiteSpace(C.Settings.GithubRepo)&&string.IsNullOrWhiteSpace(C.Settings.MirrorUrl)){updateStatus.Text="暂未配置可用更新源";return;}
    busy=true;check.Enabled=false;updateStatus.Text="正在检查更新…";string repo=C.Settings.GithubRepo,mirror=C.Settings.MirrorUrl;bool offer=false;
    try{var result=await Task.Run(()=>CheckUpdate(repo,mirror));if(Page.IsDisposed)return;if(Updates.IsNewerRelease(result.version)){if(pending==null||pending.version!=result.version||pending.sha256!=result.sha256)payload=null;pending=result;C.Window.SetUpdateAvailable(true);updateStatus.Text="发现新版本 "+result.version+"，请查看公告后选择是否更新";check.Text="查看更新公告";offer=true;}else if(pending==null){C.Window.SetUpdateAvailable(false);updateStatus.Text="已是最新版本";}}
-   catch(Exception ex){if(!Page.IsDisposed){updateStatus.Text=ex.Message;C.Window.SetStatus("检查更新未完成："+ex.Message);}}
+   catch(Exception ex){Log.Write("检查更新",ex);if(!Page.IsDisposed){updateStatus.Text=ex.Message;C.Window.SetStatus("检查更新未完成："+ex.Message);}}
    finally{busy=false;if(!Page.IsDisposed)check.Enabled=true;}
    if(offer&&!Page.IsDisposed)await ShowUpdateAnnouncement();
   }
@@ -114,7 +148,7 @@ namespace RxToolbox {
     if(ConfirmUpdate(manifest,payload!=null)!=DialogResult.OK){updateStatus.Text="已暂缓更新 · 可点击左上角「有新版本」再次查看";return;}
     if(payload==null){updateStatus.Text="正在下载并校验…";C.Window.SetStatus(updateStatus.Text);payload=await Task.Run(()=>DownloadUpdate(manifest));if(Page.IsDisposed)return;}
     updateStatus.Text="校验通过，正在安装并重启…";C.Window.SetStatus(updateStatus.Text);ApplyUpdate(payload,manifest);
-   }catch(Exception ex){if(!Page.IsDisposed){updateStatus.Text="更新未完成："+ex.Message;C.Window.SetStatus(updateStatus.Text);}}
+   }catch(Exception ex){Log.Write("安装更新",ex);if(!Page.IsDisposed){updateStatus.Text="更新未完成："+ex.Message;C.Window.SetStatus(updateStatus.Text);}}
    finally{busy=false;if(!Page.IsDisposed){check.Enabled=true;check.Text="查看更新公告";}}
   }
   internal async void StartAutoUpdate(){if(autoStarted)return;autoStarted=true;await CheckForUpdates();}
@@ -123,7 +157,7 @@ namespace RxToolbox {
    using(var dialog=new FullscreenRiskDialog()){if(dialog.ShowDialog(C.Window)!=DialogResult.OK)return;}
    C.Settings.FullscreenConsentVersion=FullscreenRiskDialog.ConsentVersion;C.Settings.ExperimentalFullscreen=true;C.Save();C.Fullscreen.Tick();Tick();
   }
-  public override void Tick(){fullscreenToggle.Text=C.Fullscreen.Enabled?"关闭实验模式":"开启实验模式";fullscreenStatus.Text=C.Fullscreen.Status;}
+  public override void Tick(){if(shortcutStatus!=null)shortcutStatus.Text="准星："+C.Settings.CrosshairHotkey+" · "+C.Window.CrosshairHotkeyStatus+"\n计时："+C.Settings.TimerHotkey+" · "+C.Window.TimerHotkeyStatus;fullscreenToggle.Text=C.Fullscreen.Enabled?"关闭实验模式":"开启实验模式";fullscreenStatus.Text=C.Fullscreen.Status;}
   static string LicenseText(string file,string resource){string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,file);if(File.Exists(path))return File.ReadAllText(path);using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)){if(stream==null)return "";using(var reader=new StreamReader(stream))return reader.ReadToEnd();}}
   void License(){using(var f=new Form{Text="开源许可 · GPL-3.0",Size=new System.Drawing.Size(760,580),StartPosition=FormStartPosition.CenterParent}){var t=new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,BackColor=Ui.Card,ForeColor=Ui.Text,Font=Ui.Body};t.Text="RX Toolbox · GPL-3.0-only\r\nCopyright (c) 2026 yushy\r\n\r\n"+LicenseText("LICENSE","RxToolbox.LICENSE")+"\r\n\r\n"+LicenseText("THIRD-PARTY-NOTICES.md","RxToolbox.NOTICES");f.Controls.Add(t);f.ShowDialog(C.Window);}}
  }

@@ -137,9 +137,11 @@ namespace RxToolbox {
 
   static void NvidiaScrollbarReview(MainWindow form,ScrollViewport page){
    var bar=page.Controls.OfType<SlimScroll>().Single();
-   var buttons=All(page).OfType<FlatButton>().Where(b=>b.Text=="尝试启用（实验性）"||b.Text=="还原原配置").ToArray();
-   if(bar.Visible||buttons.Length!=2||buttons.Any(b=>!page.ClientRectangle.Contains(page.RectangleToClient(b.RectangleToScreen(b.ClientRectangle)))))
+   var buttons=All(page).OfType<FlatButton>().Where(b=>b.Text=="一键启用"||b.Text=="恢复原有配置"||b.Text=="正在处理…").ToArray();
+   if(bar.Visible||buttons.Length!=1||buttons.Any(b=>!page.ClientRectangle.Contains(page.RectangleToClient(b.RectangleToScreen(b.ClientRectangle)))))
     throw new InvalidOperationException("NVIDIA actions must fit at the minimum window size with no page scrollbar");
+   var logs=All(page).OfType<TextBox>().Single(t=>t.Multiline);
+   if(!page.ClientRectangle.Contains(page.RectangleToClient(logs.RectangleToScreen(logs.ClientRectangle))))throw new InvalidOperationException("NVIDIA logs must fit the small window");
    Capture(form,"build/ui-review/nvidia-small.png");
   }
 
@@ -160,7 +162,7 @@ namespace RxToolbox {
       checks.Any(check=>!grid.ClientRectangle.Contains(check.Parent.Bounds)||
          check.Parent.Controls.Cast<Control>().Any(control=>!check.Parent.ClientRectangle.Contains(control.Bounds))))
     throw new InvalidOperationException("The auto-join grid must keep every server check inside the card after resizing");
-   var reminder=All(modules[3].View).OfType<FluentCheck>().Single(check=>check.Text=="重启提醒（剩余 1 分钟）");
+   var reminder=All(modules[3].View).OfType<FlatButton>().Single(button=>button.Text=="开启重启提醒"||button.Text=="重启提醒（监听中）");
    var start=All(modules[3].View).OfType<FlatButton>().Single(button=>button.Text=="开始自动进服");
    int textWidth=TextRenderer.MeasureText(reminder.Text,reminder.Font,Size.Empty,TextFormatFlags.NoPadding).Width;
    if(!reminder.Visible||!reminder.Parent.ClientRectangle.Contains(reminder.Bounds)||reminder.Bounds.IntersectsWith(start.Bounds)||
@@ -293,6 +295,7 @@ namespace RxToolbox {
      Capture(form,"build/ui-review/page-"+i+".png");
      if(i==3)RestartPopupReview(form,context);
     }
+    foreach(string mode in new[]{"light","dark"}){ThemeManager.Apply(mode,form);foreach(int index in new[]{3,4,6}){select.Invoke(form,new object[]{index});WaitForPage(form);Capture(form,"build/ui-review/refresh-"+mode+"-"+index+".png");}}
     select.Invoke(form,new object[]{0});
     for(int cycle=0;cycle<8;cycle++){form.Size=form.MinimumSize;form.ClientSize=new Size((int)(1200*form.UiScale),(int)(820*form.UiScale));form.Refresh();}
     WaitForPage(form);Capture(form,"build/ui-review/page-after-resize.png");

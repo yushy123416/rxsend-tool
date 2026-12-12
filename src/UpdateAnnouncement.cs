@@ -16,7 +16,7 @@ namespace RxToolbox {
    string notes=manifest.ReleaseNotes??manifest.notes;
    if(string.IsNullOrWhiteSpace(notes))notes="此版本暂未提供详细更新说明。你可以暂不更新，稍后再查看。";
    var body=new ReleaseMarkdownPanel(notes);
-   var scroll=new ScrollViewport(body){Bounds=new Rectangle(28,104,744,426),BackColor=Ui.Card};Controls.Add(scroll);
+   body.Bounds=new Rectangle(28,104,744,426);Controls.Add(body);
    var footer=new Panel{Bounds=new Rectangle(0,550,800,90),BackColor=Ui.Bg};Controls.Add(footer);
    Ui.Line(footer,0,0,800);
    Ui.Label(footer,ready?"确认后安装并重启":"确认后下载、校验并重启",28,25,400,38,Ui.Small,Ui.Muted);

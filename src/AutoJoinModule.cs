@@ -6,16 +6,15 @@ namespace RxToolbox {
  internal sealed class AutoJoinModule : ToolModule {
   public override string Title {get{return "自动进服";}}public override string Symbol {get{return "→";}}
   readonly CardPanel selection,task;
+  readonly FluentCheck noVip;readonly FlatButton reminderButton;
   readonly TableLayoutPanel servers;readonly FlatButton start;readonly Label status,metrics;readonly List<FluentCheck> checks=new List<FluentCheck>();readonly List<Label> counts=new List<Label>();readonly List<string> keys=new List<string>();readonly Timer feedback=new Timer{Interval=200};
   public AutoJoinModule(ToolContext context):base(context){
    Header("自动进服","");
    selection=new CardPanel{Location=new Point(0,124),Size=new Size(936,292)};Page.Controls.Add(selection);
-   Ui.Label(selection,"目标服务器",24,16,390,30,Ui.Heading);
-   Ui.Check(selection,"重启提醒（剩余 "+RestartReminder.LeadSeconds/60+" 分钟）",432,20,C.Settings.RestartReminderEnabled,v=>{
-    C.Settings.RestartReminderEnabled=v;
-    C.Save();
-   }).Width=298;
+   Ui.Label(selection,"目标服务器",24,16,150,30,Ui.Heading);
+   reminderButton=Ui.Button(selection,"开启重启提醒",516,16,220,()=>{ReminderPreferences.Edit(C);Tick();});
    start=Ui.Button(selection,"开始自动进服",744,16,168,Toggle,true);
+   noVip=Ui.Check(selection,"无 VIP（至少 8 个空位才进服）",188,20,C.Settings.AutoJoinNoVip,v=>{C.Settings.AutoJoinNoVip=v;C.Save();});noVip.Width=320;
    servers=new TableLayoutPanel{Location=new Point(24,64),Size=new Size(900,200),BackColor=Ui.Card,ColumnCount=2};
    servers.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
    servers.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
@@ -56,12 +55,13 @@ namespace RxToolbox {
    }finally{servers.ResumeLayout(true);}
    View.PerformLayout();
   }
-  void Toggle(){if(C.AutoJoin.Running)C.AutoJoin.Stop();else{var selected=new List<ServerEntry>();for(int i=0;i<checks.Count;i++)if(checks[i].Checked){var entry=C.Rounds.Servers.Find(s=>s.Key==keys[i]);if(entry!=null)selected.Add(entry);}try{C.AutoJoin.Start(selected);C.AutoJoin.Tick();}catch(Exception ex){C.Window.SetStatus(ex.Message);}}Tick();}
+  void Toggle(){if(C.AutoJoin.Running)C.AutoJoin.Stop();else{var selected=new List<ServerEntry>();for(int i=0;i<checks.Count;i++)if(checks[i].Checked){var entry=C.Rounds.Servers.Find(s=>s.Key==keys[i]);if(entry!=null)selected.Add(entry);}try{C.AutoJoin.Start(selected,noVip.Checked);C.AutoJoin.Tick();}catch(Exception ex){C.Window.SetStatus(ex.Message);}}Tick();}
   public override void Tick(){if(!Page.Visible)return;var join=C.AutoJoin;int selected=0;for(int i=0;i<checks.Count;i++){if(checks[i].Checked)selected++;checks[i].Enabled=!join.Running;var entry=C.Rounds.Servers.Find(s=>s.Key==keys[i]);if(entry==null)continue;counts[i].Text=entry.InfoError!=null?"查询失败":entry.Info==null?"等待查询":entry.Info.Players+" / "+entry.Info.MaxPlayers+" 人";counts[i].ForeColor=entry.InfoError!=null?Ui.Muted:entry.Info!=null&&entry.Info.Players<entry.Info.MaxPlayers?Ui.Accent:Ui.Muted;}
    start.Text=join.Running?"取消自动进服":"开始自动进服";start.Enabled=join.Running||selected>0;
+   noVip.Enabled=!join.Running;reminderButton.Text=C.Settings.RestartReminderEnabled?"重启提醒（监听中）":"开启重启提醒";reminderButton.Selected=C.Settings.RestartReminderEnabled;reminderButton.Invalidate();
    status.Text=join.Running?(join.Querying?"● 正在查询人数" : "● 等待下一轮 · "+(join.NextQueryMs/1000f).ToString("0.0")+" 秒"):string.IsNullOrEmpty(join.Status)?"已选 "+selected+" 个服务器":join.Status;
    var elapsed=join.Elapsed;
-   metrics.Text="运行时间  "+((int)elapsed.TotalHours).ToString("00")+":"+elapsed.Minutes.ToString("00")+":"+elapsed.Seconds.ToString("00");
+   metrics.Text="运行时间  "+((int)elapsed.TotalHours).ToString("00")+":"+elapsed.Minutes.ToString("00")+":"+elapsed.Seconds.ToString("00")+(noVip.Checked?"  ·  无 VIP：至少 8 个空位才进服":"");
   }
   public override void Dispose(){feedback.Dispose();C.Rounds.Changed-=UpdateServers;base.Dispose();}
  }

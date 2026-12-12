@@ -2,6 +2,7 @@ param(
     [string]$Repository='yushy123416/rxsend-tool',
     [string]$GiteeRepository='ysyyyy/rxsend-tool',
     [string[]]$Mirrors=@(),
+    [switch]$VersionedManifest,
     [switch]$UsePrepared
 )
 $ErrorActionPreference='Stop'
@@ -16,8 +17,10 @@ $version=[Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3)
 $updates=Join-Path $PSScriptRoot 'updates'
 $preparedExe=Join-Path $updates "v$version\RXSendTool.exe"
 $preparedManifest=Join-Path $updates 'update.json'
+$versionedPath=Join-Path $updates "v$version\update.json"
+if($VersionedManifest -or ($UsePrepared -and (Test-Path -LiteralPath $versionedPath))){$preparedManifest=$versionedPath}
 if($UsePrepared){
-    $manifest=Get-Content -LiteralPath $preparedManifest -Raw | ConvertFrom-Json
+    $manifest=Get-Content -LiteralPath $preparedManifest -Encoding UTF8 -Raw | ConvertFrom-Json
     if($manifest.version -ne $version){throw 'Prepared update version differs from build'}
     $preparedHash=(Get-FileHash -LiteralPath $preparedExe -Algorithm SHA256).Hash
     if($preparedHash -ine $manifest.sha256){throw 'Prepared update SHA-256 differs'}
