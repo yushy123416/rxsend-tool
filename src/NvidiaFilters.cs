@@ -122,7 +122,7 @@ namespace RxToolbox {
   }
   internal static void RestoreAll(){
    EnsureClosed();var errors=new System.Collections.Generic.List<string>();
-   try{var state=NvidiaOverlayProtection.Status();if(NvidiaOverlayProtection.HasBackup)NvidiaOverlayProtection.Change(true);}catch(Exception e){errors.Add(e.Message);}
+   try{var state=NvidiaOverlayProtection.Status();if(state!=NvidiaOverlayProtection.PatchState.Supported&&NvidiaOverlayProtection.HasBackup)NvidiaOverlayProtection.Change(true);}catch(Exception e){errors.Add(e.Message);}
    try{if(File.Exists(BackupPath))Restore();}catch(Exception e){errors.Add(e.Message);}
    if(errors.Count>0)throw new InvalidOperationException("恢复未完成："+string.Join("；",errors));
   }

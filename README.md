@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue.svg?style=for-the-badge)](#下载)
 [![Built with](https://img.shields.io/badge/built_with-C%23%20%2B%20WinForms-512BD4.svg?style=for-the-badge)](#技术实现)
 
-**简体中文 · [v1.1.0 更新说明](./updates/v1.1.0/RELEASE.md)**
+**简体中文 · [v1.1.1 更新说明](./updates/v1.1.1/RELEASE.md)**
 
 </div>
 
@@ -190,7 +190,7 @@ GitHub Actions 会构建、测试并创建草稿 Release，包含 EXE、发布�
 ```powershell
 .\publish-manifest.ps1 -UsePrepared
 .\tests\UpdateSmoke.ps1
-.\release-notes.ps1 -Version 1.1.0
+.\release-notes.ps1 -Version 1.1.1
 ```
 
 Release 文案生成到 `build/release-notes.md`。生成脚本直接提取本 README 中对应版本的更新日志；`publish-manifest.ps1` 同样将对应日志写入更新清单的 `notes` 字段，供公告弹窗使用。`-UsePrepared` 保留已准备的正式载荷与公告，不会重新生成。
@@ -238,6 +238,10 @@ Release 文案生成到 `build/release-notes.md`。生成脚本直接提取本 R
 </details>
 
 ## 更新日志
+
+### v1.1.1 · 2026-12-19
+
+- 修复了 NVIDIA App 更新后无法启用 NVIDIA 滤镜的问题。
 
 ### v1.1.0 · 2026-12-12
 

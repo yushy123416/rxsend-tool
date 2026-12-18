@@ -3,10 +3,13 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
+using System.Threading;
+using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 
 namespace RxToolbox {
  internal static class NvidiaOverlayProtection {
-  internal const string BundleName="main.61a92495293d6c3d.js";
   internal const string OriginalHash="e337b0db37fef702124c2ab2913d46157c249f7b58b7ca00ffc3d48f3adb5250";
   const string Pre9PatchHash="9d185ccac5c17f7e41d854007582447e876ef5989cc7e3546630314cc884b243";
   const string Pre8PatchHash="62a4928ebd94aa8925ad6dd657b7ac9db4ad0613039ab3d27e6b5d589cb01c56";
@@ -27,7 +30,69 @@ namespace RxToolbox {
    using(var key=hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion"))
     root=key==null?null:key.GetValue("ProgramFilesDir") as string;
    if(string.IsNullOrWhiteSpace(root)||!Path.IsPathRooted(root))throw new InvalidOperationException("无法定位 NVIDIA Overlay 系统安装目录。");
-   return Path.Combine(root,@"NVIDIA Corporation\NVIDIA app\osc",BundleName);
+   return FindBundle(Path.Combine(root,@"NVIDIA Corporation\NVIDIA app\osc"));
+  }
+  internal static string FindBundle(string directory){
+   string index=Path.Combine(directory,"index.html");
+   if(!File.Exists(index))return null;
+   CheckPath(index);
+   var matches=Regex.Matches(File.ReadAllText(index),@"<script\b[^>]*?\s+src\s*=\s*[""'](?:\./)?(main(?:\.[a-z0-9_-]+)?\.js)[""']",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+   return matches.Count==1?Path.Combine(directory,matches[0].Groups[1].Value):null;
+  }
+
+  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+  struct TrustFile {
+   public uint size;
+   [MarshalAs(UnmanagedType.LPWStr)] public string path;
+   public IntPtr handle,subject;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct TrustData {
+   public uint size;
+   public IntPtr policy,sip;
+   public uint ui,revocation,choice;
+   public IntPtr file;
+   public uint action;
+   public IntPtr state,url;
+   public uint flags,context;
+   public IntPtr settings;
+  }
+  [DllImport("wintrust.dll",ExactSpelling=true)]
+  static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
+  // Script signature verification needs an STA even when detection runs on the thread pool.
+  static bool Trusted(string path,byte[] expected){
+   if(Hash(expected)==OriginalHash)return true;
+   if(Thread.CurrentThread.GetApartmentState()==ApartmentState.STA)return VerifyScript(path,expected);
+   bool valid=false;
+   Exception error=null;
+   var worker=new Thread(delegate(){
+    try{valid=VerifyScript(path,expected);}
+    catch(Exception ex){error=ex;}
+   });
+   worker.SetApartmentState(ApartmentState.STA);
+   worker.Start();
+   worker.Join();
+   if(error!=null)throw new InvalidOperationException("无法验证 Overlay 签名。",error);
+   return valid;
+  }
+  // Keep the same file locked for signature, publisher and content checks.
+  static bool VerifyScript(string path,byte[] expected){
+   using(var input=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+    if(Hash(File.ReadAllBytes(path))!=Hash(expected))return false;
+    var file=new TrustFile{size=(uint)Marshal.SizeOf(typeof(TrustFile)),path=path};
+    var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+    // WTD_UI_NONE, WTD_CHOICE_FILE, cache-only URL retrieval.
+    var data=new TrustData{size=(uint)Marshal.SizeOf(typeof(TrustData)),ui=2,choice=1,flags=0x1000,file=Marshal.AllocHGlobal((int)file.size)};
+    try{
+     Marshal.StructureToPtr(file,data.file,false);
+     if(WinVerifyTrust(new IntPtr(-1),ref action,ref data)!=0)return false;
+     using(var cert=new X509Certificate2(X509Certificate.CreateFromSignedFile(path)))
+      return string.Equals(cert.GetNameInfo(X509NameType.SimpleName,false),"NVIDIA Corporation",StringComparison.OrdinalIgnoreCase);
+    }finally{
+     Marshal.DestroyStructure(data.file,typeof(TrustFile));
+     Marshal.FreeHGlobal(data.file);
+    }
+   }
   }
   static void CheckPath(string path){
    if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("Overlay 路径包含重解析点。");
@@ -44,8 +109,8 @@ namespace RxToolbox {
    return source.Substring(0,at)+after+source.Substring(at+before.Length);
   }
   internal static byte[] BuildPatch(byte[] original){
-   if(Hash(original)!=OriginalHash)throw new InvalidOperationException("该 Overlay 文件与 1.0.6pre 审查的版本不匹配。");
    string js=Utf8.GetString(original);
+   if(js.Contains("rxGmodPid("))throw new InvalidOperationException("Overlay 已包含会话保护代码。");
    // PPE can attach before any NvCamera process response. Accept the ShareServer app path too.
    const string guard=@"rxIsGmodPath(value){if(typeof value!==""string"")return false;const path=value.toLowerCase().replace(/\\/g,""/"");return /(?:^|\/)gmod(?:_win64)?\.exe$/.test(path)||/(?:^|\/)garrysmod\/(?:[^/]+\/)*hl2\.exe$/.test(path)}rxGmodPid(){if(this.igoConfig.GFNCefClient)return;const p=this.currentProcessInfo,f=this.currentFreestyleGameInfo,g=this.currentGFEGameInfo;if(p&&f&&p.procId===f.procId&&Number.isInteger(p.procId)&&p.procId>0&&this.rxIsGmodPath(p.procPath))return p.procId;if(g&&Number.isInteger(g.procId)&&g.procId>0&&this.rxIsGmodPath(g.drsName))return g.procId}rxForeignPid(pid){const owner=this.rxGmodPid();return void 0!==owner&&pid!==owner}";
    const string oldGuard="isPreviousSessionRunning(){return this.currentFreestyleGameInfo&&this.currentFreestyleGameInfo.cmsId}";
@@ -133,53 +198,72 @@ namespace RxToolbox {
    return Utf8.GetBytes(js);
   }
 
-  internal static bool HasBackup {get{return File.Exists(BundlePath()+BackupSuffix);}}
+  // Authenticode uses the .js extension to select its signature provider.
+  static string BackupPath(string path){
+   string legacy=path+BackupSuffix;
+   return File.Exists(legacy+".js")||!File.Exists(legacy)?legacy+".js":legacy;
+  }
   internal enum PatchState { Unavailable, Supported, Installed, UpgradeAvailable }
-  internal static PatchState Status(){
-   string path=BundlePath();
+  internal static bool HasBackup {
+   get{string path=BundlePath();return path!=null&&File.Exists(BackupPath(path));}
+  }
+  internal static PatchState Status(){return Inspect(BundlePath());}
+  internal static PatchState Inspect(string path){
    if(!File.Exists(path))return PatchState.Unavailable;
    CheckPath(path);
-   string backup=path+BackupSuffix;
+   string backup=BackupPath(path);
    var current=File.ReadAllBytes(path);
-   if(Hash(current)==OriginalHash&&!File.Exists(backup))return PatchState.Supported;
    if(File.Exists(backup)){
     CheckPath(backup);
     var original=File.ReadAllBytes(backup);
-    if(IsPatched(original,current))return PatchState.Installed;
+    if(IsPatched(backup,original,current))return PatchState.Installed;
     if(IsPreviousPatch(original,current))return PatchState.UpgradeAvailable;
    }
-   return PatchState.Unavailable;
+   if(!Trusted(path,current))return PatchState.Unavailable;
+   try{BuildPatch(current);return PatchState.Supported;}
+   catch(InvalidOperationException){return PatchState.Unavailable;}
+   catch(DecoderFallbackException){return PatchState.Unavailable;}
   }
-  internal static bool IsPatched(byte[] original,byte[] current){
-   return Hash(original)==OriginalHash&&Hash(BuildPatch(original))==Hash(current);
+  static bool IsPatched(string backup,byte[] original,byte[] current){
+   // Restore only if replaying every edit reproduces the installed file byte for byte.
+   try{return Hash(BuildPatch(original))==Hash(current)&&Trusted(backup,original);}
+   catch(InvalidOperationException){return false;}
+   catch(DecoderFallbackException){return false;}
   }
   static bool IsPreviousPatch(byte[] original,byte[] current){
    var hash=Hash(current);
     return Hash(original)==OriginalHash&&(hash==PreviousPatchHash||hash==Pre2PatchHash||hash==Pre3PatchHash||hash==Pre4PatchHash||hash==Pre5PatchHash||hash==Pre6PatchHash||hash==Pre7PatchHash||hash==Pre8PatchHash||hash==Pre9PatchHash);
   }
   internal static string Change(bool restore){
-   return ChangeBundle(BundlePath(),restore);
+   string path=BundlePath();
+   if(!File.Exists(path))throw new InvalidOperationException("未找到唯一的 Overlay 主脚本。");
+   return ChangeBundle(path,restore);
   }
   internal static string ChangeBundle(string path,bool restore){
-   string backup=path+BackupSuffix;
+   string backup=BackupPath(path);
    CheckPath(path);
    if(File.Exists(backup))CheckPath(backup);
    var current=File.ReadAllBytes(path);
    if(restore){
     if(!File.Exists(backup))throw new InvalidOperationException("没有可用的 Overlay 原文件备份。");
     var original=File.ReadAllBytes(backup);
-    if(!IsPatched(original,current)&&!IsPreviousPatch(original,current))throw new InvalidOperationException("当前文件与本工具补丁不匹配，已保留备份。");
+    if(!IsPatched(backup,original,current)&&!IsPreviousPatch(original,current))throw new InvalidOperationException("当前文件与本工具补丁不匹配，已保留备份。");
     ReplaceFile(path,current,original,null);
     File.Delete(backup);
     return "已还原 NVIDIA Overlay 原文件。请关闭再开启游戏内覆盖。";
    }
    if(File.Exists(backup)){
     var original=File.ReadAllBytes(backup);
-    if(!IsPreviousPatch(original,current))throw new InvalidOperationException("已有 Overlay 备份，已保留现有文件。");
-    ReplaceFile(path,current,BuildPatch(original),null);
-    return "已更新 GMod 会话保护，原备份已保留。请完整重启 NVIDIA Overlay。";
+    if(IsPreviousPatch(original,current)){
+     ReplaceFile(path,current,BuildPatch(original),null);
+     return "已更新 GMod 会话保护，原备份已保留。请完整重启 NVIDIA Overlay。";
+    }
    }
-   ReplaceFile(path,current,BuildPatch(current),backup);
+   if(!Trusted(path,current))throw new InvalidOperationException("无法验证 NVIDIA 原始脚本签名，未修改文件。");
+   var next=BuildPatch(current);
+   // An NVIDIA update can replace the script while leaving our previous backup behind.
+   if(File.Exists(backup))File.Move(backup,backup+"."+Guid.NewGuid().ToString("N"));
+   ReplaceFile(path,current,next,path+BackupSuffix+".js");
    return "已安装 GMod 会话保护。请关闭再开启 NVIDIA 游戏内覆盖，再启动 GMod 验证。";
   }
   static void ReplaceFile(string path,byte[] expected,byte[] next,string backup){

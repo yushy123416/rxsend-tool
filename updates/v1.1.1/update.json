@@ -1,0 +1,9 @@
+{
+  "version": "1.1.1",
+  "url": "https://gitee.com/ysyyyy/rxsend-tool/raw/main/updates/v1.1.1/RXSendTool.exe",
+  "sha256": "14781db6753f2489c9c4b1de7d9306a82a8b95e48086c5d9e45609c146146606",
+  "mirrors": [
+    "https://github.com/yushy123416/rxsend-tool/releases/download/v1.1.1/RXSendTool.exe"
+  ],
+  "notes": "**重要提醒：如果不更新到 v1.1.1，您可能无法继续使用 NVIDIA 滤镜。**\n\n- 修复了 NVIDIA App 更新后无法启用 NVIDIA 滤镜的问题。"
+}
